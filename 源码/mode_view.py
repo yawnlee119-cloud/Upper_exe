@@ -1,0 +1,393 @@
+"""Seven-mode acquisition records and node/channel waveform display."""
+import csv
+import struct
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+from time_windows import TimeWindowSelector
+from sensor_waveform_viewer import QtCore, QtWidgets, SampleTime, TimeAxisItem, pg, MULTI_NODE_COLORS
+
+RAW, LOCKIN, LOCKIN_GROUP = 0x98, 0x99, 0x9A
+MODE_CATEGORY = {1: "交流", 2: "交流", 3: "直流", 4: "直流", 5: "直流", 6: "磁场", 7: "磁场"}
+MODE_NAMES = {1: "原始波形", 2: "多通道原始波形", 3: "原始波形", 4: "锁相幅值",
+              5: "多通道锁相幅值", 6: "原始波形", 7: "多节点锁相幅值"}
+RAW_MODES = {1, 2, 3, 6}
+MULTI_ADC = {2, 5}
+LOCKIN_MAX_NODE_SLOTS = 8
+LOCKIN_SLOT_S = 0.5
+DEFAULT_WINDOW_S = 2.0
+HEADER = struct.Struct("<QIIIIBBBBBII")
+
+
+def validate_mode(mode, channels):
+    if mode not in MODE_CATEGORY or not (1 <= channels <= 255):
+        raise ValueError("模式或通道数无效")
+    if (mode in MULTI_ADC) != (channels > 1):
+        raise ValueError("ADC 通道数与模式不符")
+
+
+def decode_info(payload):
+    if len(payload) not in (10, 11):
+        raise ValueError("设备信息长度错误")
+    version, sensor, protocol, encoding, rate, mode, channels = struct.unpack_from("<BBBBIBB", payload)
+    validate_mode(mode, channels)
+    if (version != 2 or protocol != 2 or rate == 0 or
+            sensor != (2 if mode in (6, 7) else 1) or encoding != (1 if mode in RAW_MODES else 2)):
+        raise ValueError("设备信息与模式不符")
+    return mode, channels, rate
+
+
+@dataclass
+class Measurement:
+    node: int
+    mode: int
+    channel: int
+    channels: int
+    rate: int
+    first: int
+    stamp: SampleTime
+    values: np.ndarray
+    burst: bool
+    start: float = 0.0
+    epoch: int = 0
+    legacy_adc: int = None
+    legacy_dac: int = None
+
+    @property
+    def key(self):
+        return self.node, self.mode, self.channel
+
+    @property
+    def duration(self):
+        return len(self.values) / self.rate if self.mode in RAW_MODES else 0.0
+
+
+def decode_measurement(frame):
+    """Decode the original single-channel formats (0x98 / 0x99)."""
+    measurements = decode_measurements(frame)
+    if len(measurements) != 1:
+        raise ValueError("多通道合帧应按通道展开")
+    return measurements[0]
+
+
+def decode_measurements(frame):
+    """Validate a whole wire frame before exposing any of its channel readings."""
+    p = frame.payload
+    if frame.node_id in (0, 65535) or len(p) < HEADER.size or not (frame.flags & 0x10):
+        raise ValueError("测量帧头无效")
+    utc, mono, block, sync, uncertainty, state, mode, channel, channels, n, rate, first = HEADER.unpack_from(p)
+    validate_mode(mode, channels)
+    if not rate or channel >= channels or state > 2 or (state == 0) != (utc == 0):
+        raise ValueError("采样或时间字段无效")
+    if frame.kind == RAW and frame.flags in (0x10, 0x30) and mode in RAW_MODES and 1 <= n <= 96:
+        dtype = "<u2"
+    elif frame.kind == LOCKIN and frame.flags in (0x19, 0x1B) and mode not in RAW_MODES and n == 1:
+        dtype = "<u4"
+    elif (frame.kind == LOCKIN_GROUP and frame.flags in (0x19, 0x1B)
+          and mode == 5 and channel == 0 and channels == 4 and n == 4):
+        dtype = "<u4"
+    else:
+        raise ValueError("测量类型、数值格式或数量与模式不符")
+    if len(p) != HEADER.size + n * np.dtype(dtype).itemsize:
+        raise ValueError("测量载荷长度错误")
+    stamp = SampleTime(utc, mono, block, sync, uncertainty, state)
+    values = np.frombuffer(p, dtype=dtype, offset=HEADER.size)
+    if frame.kind == LOCKIN_GROUP:
+        return [Measurement(frame.node_id, mode, ch, channels, rate, first,
+                            stamp, values[ch:ch+1], False) for ch in range(4)]
+    return [Measurement(frame.node_id, mode, channel, channels, rate, first,
+                        stamp, values, bool(frame.flags & 0x20))]
+
+
+def four_channel_legacy(frame):
+    """The early four-channel board reused bit 4, so also match its exact record layout."""
+    if frame.kind not in (0x91, 0x93) or frame.flags not in (0x19, 0x1B, 0x49, 0x4B):
+        return None
+    if not frame.payload:
+        return None
+    count = frame.payload[0]
+    record = struct.Struct("<HHIH" if frame.kind == 0x93 else "<BHIIII")
+    if len(frame.payload) != 1 + count * record.size:
+        if frame.flags & 0x40:
+            raise ValueError("四路采集记录长度错误")
+        return None
+    if not (count == 4 if frame.kind == 0x93 else 1 <= count <= 2):
+        raise ValueError("四路采集记录数错误")
+    rows = list(record.iter_unpack(frame.payload[1:]))
+    if frame.kind == 0x93 and len({r[0] for r in rows}) != 1:
+        raise ValueError("四路读数的组号不一致")
+    return rows
+
+
+def legacy_lockin_blocks(node, rows):
+    for channel, (seq, dac, centi, adc) in enumerate(rows):
+        yield Measurement(node, 5, channel, 4, 0, seq, SampleTime(0, 0, 0, 0, 0, 0),
+                          np.asarray([centi], dtype="<u4"), False, legacy_adc=adc, legacy_dac=dac)
+
+
+from plot_tools import PlotTools
+from sensor_waveform_viewer import SelectionViewBox
+
+
+class ModePanel(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        controls = QtWidgets.QHBoxLayout()
+        self.mode_box = QtWidgets.QComboBox()
+        self.channel_box = QtWidgets.QComboBox()
+        self.duration = TimeWindowSelector()
+        self.hold = QtWidgets.QCheckBox("保留全部")
+        self.pause = QtWidgets.QCheckBox("暂停显示")
+        self.export = QtWidgets.QPushButton("导出 CSV")
+        self.clear = QtWidgets.QPushButton("清空")
+        self.scan_button = QtWidgets.QPushButton("DAC 扫描")
+        for widget in (self.mode_box, self.channel_box, QtWidgets.QLabel("时窗"), self.duration,
+                       self.hold, self.pause, self.export, self.scan_button, self.clear):
+            controls.addWidget(widget)
+        controls.addStretch(1)
+        self.clock = QtWidgets.QLabel()
+        controls.addWidget(self.clock)
+        layout.addLayout(controls)
+        self.plot = pg.PlotWidget(viewBox=SelectionViewBox(), axisItems={"bottom": TimeAxisItem("采样相对时间")})
+        self.plot.showGrid(x=True, y=True, alpha=.18)
+        self.plot.addLegend(offset=(12, 12))
+        self.plot.setDownsampling(auto=True, mode="peak")
+        self.analysis = PlotTools(self.plot, self, pause=self.pause)
+        layout.addWidget(self.analysis)
+        layout.addWidget(self.plot, 1)
+        self.category = "交流"
+        self.curves = {}
+        self.mode_windows = {}
+        self.reset()
+        self.mode_box.currentIndexChanged.connect(self.update_channels)
+        self.channel_box.currentIndexChanged.connect(self.invalidate)
+        self.duration.valueChanged.connect(self.remember_window)
+        self.pause.toggled.connect(self.invalidate)
+        self.clear.clicked.connect(self.clear_display)
+        self.export.clicked.connect(self.export_csv)
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(50)
+
+    def invalidate(self, *_):
+        self.dirty = True
+
+    def window_for_mode(self, mode):
+        category = MODE_CATEGORY.get(mode, self.category)
+        return self.mode_windows.get(self.window_key(mode),
+                                     self.mode_windows.get(category, DEFAULT_WINDOW_S))
+
+    def window_key(self, mode):
+        category = MODE_CATEGORY.get(mode, self.category)
+        return "直流" if category == "直流" else (mode if mode is not None else category)
+
+    def remember_window(self, seconds):
+        mode = self.mode_box.currentData()
+        self.mode_windows[self.window_key(mode)] = seconds
+        self.invalidate()
+
+    def reset(self):
+        self.analysis.reset()
+        for curve in self.curves.values():
+            self.plot.removeItem(curve)
+        self.curves.clear()
+        self.streams = {}
+        self.origins = {}
+        self.sessions = {}
+        self.utc_anchor = None
+        self.utc_offsets = {}
+        self.scan_button.hide()
+        self.latest = {}
+        self.stream_origin = None
+        self.clock.clear()
+        self.populate_modes()
+        self.invalidate()
+
+    def end_session(self, node):
+        self.origins.pop(node, None)
+        self.sessions[node] = self.sessions.get(node, 0) + 1
+        for key in [key for key in self.latest if key[0] == node]:
+            del self.latest[key]
+
+    def set_category(self, category):
+        if category != self.category:
+            self.category = category
+            self.populate_modes()
+
+    def populate_modes(self):
+        old = self.mode_box.currentData()
+        self.mode_box.blockSignals(True)
+        self.mode_box.clear()
+        for mode in sorted({k[1] for k in self.streams if MODE_CATEGORY[k[1]] == self.category}):
+            self.mode_box.addItem(MODE_NAMES[mode], mode)
+        self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(old)))
+        self.mode_box.blockSignals(False)
+        self.update_channels()
+
+    def update_channels(self, *_):
+        self.duration.blockSignals(True)
+        self.duration.setValue(self.window_for_mode(self.mode_box.currentData()))
+        self.duration.blockSignals(False)
+        selected = self.channel_box.currentData()
+        self.channel_box.blockSignals(True)
+        self.channel_box.clear()
+        self.channel_box.addItem("全部节点与通道", None)
+        for key in sorted(self.streams):
+            if key[1] == self.mode_box.currentData():
+                self.channel_box.addItem(self.name(key), key)
+        self.channel_box.setCurrentIndex(max(0, self.channel_box.findData(selected)))
+        self.channel_box.blockSignals(False)
+        self.invalidate()
+
+    @staticmethod
+    def name(key):
+        return f"0x{key[0]:04X} · ADC {key[2]}"
+
+    def append(self, m, received):
+        key = m.key
+        previous = self.latest.get(key)
+        if previous is not None:
+            modulus = 65536 if m.legacy_adc is not None else 2**32
+            step = (m.first - previous.first) % modulus
+            if step < len(previous.values) or step >= modulus // 2:
+                return False
+        if self.stream_origin is None:
+            self.stream_origin = received
+        mono = m.stamp.mono_ms
+        last_mono, t = self.origins.get(m.node, (mono, received - self.stream_origin))
+        ticks = ((mono - last_mono + 0x80000000) & 0xffffffff) - 0x80000000
+        m.start = received - self.stream_origin if m.legacy_adc is not None else t + ticks / 1000
+        # Contiguous raw samples use their ADC cadence even with millisecond tick quantization.
+        if (previous is not None and m.mode in RAW_MODES and step == len(previous.values)
+                and previous.rate == m.rate and (not m.burst or m.stamp.block_seq == previous.stamp.block_seq)):
+            scheduled = previous.start + len(previous.values) / m.rate
+            if abs(m.start - scheduled) <= .002:
+                m.start = scheduled
+        if m.legacy_adc is None:
+            self.origins[m.node] = (mono, t + ticks / 1000)
+        m.epoch = self.sessions.get(m.node, 0)
+        if m.stamp.valid:
+            if self.utc_anchor is None:
+                self.utc_anchor = (m.stamp.utc_ms, m.start)
+            anchor_ms, anchor_time = self.utc_anchor
+            # Place independently clocked nodes on one sampling timeline even if their
+            # BLE transfer slots differ. Unsynchronized nodes retain a local timeline.
+            self.utc_offsets[(m.node, m.epoch)] = anchor_time + (m.stamp.utc_ms - anchor_ms) / 1000 - m.start
+        new_key = key not in self.streams
+        stream = self.streams.setdefault(key, deque())
+        stream.append(m)
+        self.latest[key] = m
+        if not self.hold.isChecked():
+            cutoff = m.start - self.window_for_mode(m.mode)
+            # One preceding lock-in result can anchor the visible part of a trend.
+            if m.mode not in RAW_MODES:
+                while len(stream) > 1 and stream[1].start < cutoff:
+                    stream.popleft()
+            else:
+                while len(stream) > 1 and stream[0].start + stream[0].duration < cutoff:
+                    stream.popleft()
+        if new_key and MODE_CATEGORY[m.mode] == self.category:
+            self.populate_modes()
+        self.invalidate()
+        return True
+
+    def selected_keys(self):
+        mode, track = self.mode_box.currentData(), self.channel_box.currentData()
+        return [k for k in self.streams if k[1] == mode and (track is None or track == k)]
+
+    def plot_time(self, m):
+        return m.start + self.utc_offsets.get((m.node, m.epoch), 0.0)
+
+    def refresh(self):
+        if not self.dirty or self.pause.isChecked() or not self.isVisible():
+            return
+        self.dirty = False
+        keys = self.selected_keys()
+        for k in list(self.curves):
+            if k not in keys:
+                self.plot.removeItem(self.curves.pop(k))
+        if not keys:
+            self.clock.clear()
+            self.analysis.set_traces({})
+            return
+        mode = keys[0][1]
+        raw = mode in RAW_MODES
+        self.plot.setLabel("left", "ADC 码" if raw else "锁相幅值 (ADC count RMS)")
+        latest = max((self.streams[k][-1] for k in keys), key=self.plot_time)
+        end = self.plot_time(latest) + ((len(latest.values)-1)/latest.rate if raw else 0)
+        left = end - self.duration.value()
+        for k in keys:
+            if k not in self.curves:
+                color = MULTI_NODE_COLORS[len(self.curves) % len(MULTI_NODE_COLORS)]
+                self.curves[k] = self.plot.plot(pen=pg.mkPen(color, width=1.4), name=self.name(k),
+                                                symbol=None if raw else "o", symbolSize=4, symbolBrush=color)
+            window = []
+            for item in reversed(self.streams[k]):
+                if self.plot_time(item) + item.duration < left:
+                    if not raw and window:
+                        window.append(item)
+                    break
+                window.append(item)
+            xs, ys, prev = [], [], None
+            for item in reversed(window):
+                x = self.plot_time(item)
+                if prev:
+                    dt = item.start - prev.start
+                    if raw:
+                        # ADC waveforms require consecutive samples within one acquisition burst.
+                        gap = (item.first != (prev.first + len(prev.values)) & 0xffffffff or
+                               (item.burst and prev.stamp.block_seq != item.stamp.block_seq) or
+                               abs(dt - len(prev.values)/prev.rate) > .002)
+                    else:
+                        # Slot-scheduled lock-in reports may legitimately skip ADC windows.
+                        gap = dt < 0 or dt > 2 * LOCKIN_MAX_NODE_SLOTS * item.channels * LOCKIN_SLOT_S
+                if prev and (item.epoch != prev.epoch or gap):
+                    xs.append(np.array([x])); ys.append(np.array([np.nan]))
+                xs.append(x + np.arange(len(item.values)) / item.rate if raw else np.array([x]))
+                ys.append(item.values if raw else item.values.astype(float) / 100)
+                prev = item
+            self.curves[k].setData(np.concatenate(xs) if xs else [], np.concatenate(ys) if ys else [],
+                                   connect="finite")
+        self.plot.setXRange(left, max(end, left+.001), padding=0)
+        self.analysis.set_traces({k:(self.name(k), self.curves[k]) for k in keys}, self.channel_box.currentData())
+        rate = f" · {latest.rate} Hz" if latest.rate else ""
+        self.clock.setText(f"{self.name(latest.key)}{rate} · {latest.stamp.state_text}")
+
+    def clear_display(self):
+        for key in self.selected_keys():
+            del self.streams[key]
+            self.latest.pop(key, None)
+        self.populate_modes()
+
+    def write_csv(self, path):
+        with open(path, "w", newline="", encoding="utf-8-sig") as handle:
+            w = csv.writer(handle)
+            w.writerow(["node_id","mode_id","adc_channel","channel_count","session","adc_rate_hz",
+                        "sample_index","sampled_at_utc_us","sample_mono_us","sample_block_seq",
+                        "time_sync_id","sample_time_state","sample_time_uncertainty_ms","adc_raw","lockin_centi","lockin","dac"])
+            for key in self.selected_keys():
+                for m in self.streams[key]:
+                    for j,value in enumerate(m.values):
+                        us = j * 1000000 // m.rate if m.rate else 0
+                        value = int(value)
+                        raw = m.mode in RAW_MODES
+                        legacy = m.legacy_adc is not None
+                        w.writerow([f"0x{m.node:04X}", m.mode, m.channel, m.channels, m.epoch, m.rate or "",
+                                    (m.first+j) & 0xffffffff, m.stamp.utc_ms*1000+us if m.stamp.valid else "",
+                                    "" if legacy else m.stamp.mono_ms*1000+us, "" if legacy else m.stamp.block_seq,
+                                    "" if legacy else m.stamp.sync_id, "" if legacy else m.stamp.state,
+                                    "" if legacy else m.stamp.uncertainty_ms, value if raw else m.legacy_adc,
+                                    "" if raw else value, "" if raw else f"{value/100:.2f}", m.legacy_dac])
+
+    def export_csv(self):
+        if not self.selected_keys():
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "导出 CSV", "传感器波形.csv","CSV (*.csv)")
+        if path:
+            try:
+                self.write_csv(path)
+            except OSError as exc:
+                QtWidgets.QMessageBox.warning(self, "导出失败", str(exc))
