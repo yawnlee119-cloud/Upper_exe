@@ -1,0 +1,18 @@
+{
+  "version": "2026.11.26.4",
+  "exe_sha256": "9229c67ce35dd7e2c8023094eac21b5752b97c6cd7ddced689b4e10c140fc233",
+  "windows_exit_tests": [
+    {
+      "resets": 0,
+      "exit_code": 0
+    },
+    {
+      "resets": 1,
+      "exit_code": 0
+    },
+    {
+      "resets": 3,
+      "exit_code": 0
+    }
+  ]
+}

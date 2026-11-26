@@ -72,6 +72,67 @@ class SingleDcAndDisconnect(unittest.TestCase):
                 self.assertEqual(rows[0]['sampled_at_utc_ms'],'1795564800000')
                 self.assertEqual(rows[0]['lockin'],'123.45')
 
+    def test_mode04_main_buttons_address_the_selected_node(self):
+        w = self.w
+        w.dc_mode.click()
+        for node in (0x301, 0x302):
+            w.on_bytes(wire(4, node=node, timed=False))
+        w.disconnect_nodes.setCurrentIndex(w.disconnect_nodes.findData(0x302))
+        for button in (w.single_scan_button, w.single_set_button, w.single_save_button):
+            self.assertTrue(button.isVisible() and button.isEnabled())
+        w.single_dac_value.setValue(23456)
+        for button, flags in ((w.single_set_button, 0), (w.single_save_button, 4)):
+            req = self.command(button)
+            self.assertEqual((req.node_id, req.kind, req.flags, req.payload),
+                             (0x302, 0x11, flags, struct.pack('<H', 23456)))
+            self.assertFalse(w.single_set_button.isEnabled())
+            self.reply(req)
+            self.assertIn('已保存' if flags else '已设置', w.single_dac_status.text())
+        w.single_scan_button.click()
+        self.assertTrue(w.dac_scan.isVisible())
+        scan = self.command(w.dac_scan.start_button)
+        self.assertEqual((scan.kind, scan.node_id, len(scan.payload)), (0x10, 0x302, 9))
+        self.assertFalse(w.single_save_button.isEnabled())
+        w.disconnect_nodes.setCurrentIndex(w.disconnect_nodes.findData(0x301))
+        self.assertTrue(w.single_save_button.isEnabled())
+        w.ac_mode.click()
+        self.assertFalse(w.single_dac_bar.isVisible())
+
+    def test_compat_single_node_scan_points_set_and_save_from_main(self):
+        w = self.w
+        w.dc_mode.click()
+        for node in (701, 702):
+            w.on_bytes(multi_encode(0x93, node, flags=9, payload=struct.pack('<BHHIH', 1, 2, 1200, 321, 4)))
+        self.assertEqual(w.content_stack.currentIndex(), 1)
+        w.multi_node_table.selectRow(1)
+        self.assertEqual(w.disconnect_nodes.currentData(), 702)
+        w.single_scan_button.click()
+        d = w.dac_scan
+        self.assertTrue(d.isVisible())
+        self.assertEqual((d.nodes.currentData(), d.channels.count()), (702, 1))
+        d.fields[2].setValue(3)
+        req = self.command(d.start_button)
+        self.reply(req)
+        def event(kind, flags, payload):
+            w.on_bytes(multi_encode(kind, 702, flags=flags, scan_id=req.scan_id, payload=payload))
+        event(0x90, 1, req.payload + struct.pack('<H', 1200))
+        event(0x91, 9, struct.pack('<BBHI', 1, 0, 0, 1250))
+        event(0x91, 1, struct.pack('<BBHH', 1, 1, 2000, 13))
+        event(0x91, 0x19, struct.pack('<BBHIQIIIIB', 1, 2, 4000, 1500, 0, 150, 2, 3, 0, 0))
+        event(0x92, 1, struct.pack('<BHH', 0, 3, 1200))
+        self.assertEqual(d.curves[0].yData.tolist(), [12.5, 13, 15])
+        self.assertEqual(len(w.multi_nodes[702].scan_points), 3)
+        self.assertEqual(len(w.multi_nodes[701].scan_points), 0)
+        d.close()
+        w.single_dac_value.setValue(4000)
+        for button, flags in ((w.single_set_button, 0), (w.single_save_button, 4)):
+            req = self.command(button)
+            self.assertEqual((req.kind, req.node_id, req.flags, req.payload), (0x11, 702, flags, b'\xa0\x0f'))
+            self.reply(req)
+        w.on_serial_state(False, '离线')
+        self.assertFalse(w.single_set_button.isEnabled())
+        self.assertFalse(w.single_save_button.isEnabled())
+
     def test_disconnect_target_ack_then_real_disconnect_preserves_other_nodes(self):
         w=self.w
         for node in (501,502):w.on_bytes(wire(5,node=node,timed=False))

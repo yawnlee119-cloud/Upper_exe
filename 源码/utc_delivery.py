@@ -16,15 +16,21 @@ from mode_view import (ModePanel, MODE_CATEGORY, RAW, LOCKIN, LOCKIN_GROUP, deco
                        four_channel_legacy, legacy_lockin_blocks, validate_mode)
 from magnetic_view import MagneticPanel, decode_wave, DEVICE_INFO, MAGNETIC_WAVEFORM, ELECTRIC, MAGNETIC
 from sensor_waveform_viewer import (
-    MainWindow, MultiFrameParser, multi_encode, QtCore, QtGui, QtWidgets, SampleTime, RelayState,
+    MainWindow, MultiFrameParser, multi_encode, decode_measurement_records, QtCore, QtGui, QtWidgets, SampleTime, RelayState,
     MULTI_CMD_RELAY_DISCHARGE, MULTI_EVT_RELAY_STATE, MULTI_CMD_SCAN_START, MULTI_CMD_ABORT, MULTI_CMD_SET_DAC,
     MULTI_EVT_SENSOR_READINGS, MULTI_EVT_SCAN_POINTS, MULTI_EVT_SCAN_BEGIN, MULTI_EVT_SCAN_END,
     MULTI_EVT_ACK, MULTI_EVT_NACK, MULTI_CMD_RELEASE_LINK, MULTI_STATUS_NAMES,
 )
 
 APP_NAME = "传感器波形查看器 · UTC交付版"
-APP_VERSION = "2026.11.25.2"
+APP_VERSION = "2026.11.26.6"
 SERIAL_BAUD = 2_000_000
+LEGACY_VIEW = "legacy"
+SUBMODE_NAMES = {
+    1: "单路原始波形", 2: "多路 ADC 原始波形", 3: "单路原始波形",
+    4: "单路一对多 · 锁相幅值", 5: "多路 ADC 锁相幅值",
+    6: "一对一 · 原始波形", 7: "一对多 · 锁相幅值",
+}
 TIME_COLUMNS = [
     "sampled_at_utc_ms", "sampled_at_utc", "sample_mono_ms", "sample_block_seq",
     "time_sync_id", "sample_time_uncertainty_ms", "sample_time_state",
@@ -108,6 +114,8 @@ class DeliveryWindow(MainWindow):
         self.relay_report_at = None
         self.pc_time_feedback_at = None
         super().__init__()
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        QtWidgets.QApplication.instance().aboutToQuit.connect(self.close_on_app_quit)
         self.setWindowTitle(f"{APP_NAME}  {APP_VERSION}")
         self.resize(1280, 790)
         self.multi_mode.setChecked(True)
@@ -118,7 +126,9 @@ class DeliveryWindow(MainWindow):
         self.release_requests = {}
         self.announced_categories = set()
         self.legacy_categories = set()
-        self.legacy_views = set()
+        self.manual_submodes = {}
+        self.detected_submodes = {}
+        self.selector_category = None
         self.make_monitor_layout()
         self.delivery_ready = True
         self.on_sensor_mode_changed()
@@ -156,10 +166,6 @@ class DeliveryWindow(MainWindow):
             button.show()
             button.pressed.connect(self.select_category_manually)
         self.mag_mode.toggled.connect(self.on_sensor_mode_changed)
-        self.format_filter = QtWidgets.QComboBox()
-        self.format_filter.addItems(["分通道数据", "兼容数据"])
-        self.format_filter.activated.connect(self.change_format_filter)
-        toolbar.addWidget(self.format_filter)
         toolbar.addSpacing(16)
         self.port_combo.setMaximumWidth(270)
         for widget in (self.port_combo, self.refresh_button, self.connect_button):
@@ -170,7 +176,7 @@ class DeliveryWindow(MainWindow):
         self.session_reset_button.clicked.connect(self.reset_session)
         toolbar.addWidget(self.session_reset_button)
         self.multi_relay_button.setText("放电")
-        self.multi_relay_button.setToolTip("选中通道放电 1 秒")
+        self.multi_relay_button.setToolTip("选中通道放电 2 秒")
         toolbar.addWidget(self.multi_relay_button)
         self.multi_relay_status.setWordWrap(False)
         toolbar.addWidget(self.multi_relay_status)
@@ -185,6 +191,11 @@ class DeliveryWindow(MainWindow):
         self.multi_target_label.hide()
         self.multi_release_button.hide()
         node_bar = QtWidgets.QHBoxLayout()
+        self.submode_box = QtWidgets.QComboBox()
+        self.submode_box.setAccessibleName("子模式")
+        self.submode_box.currentIndexChanged.connect(self.change_submode)
+        node_bar.addWidget(QtWidgets.QLabel("子模式"))
+        node_bar.addWidget(self.submode_box)
         self.disconnect_nodes = QtWidgets.QComboBox()
         self.disconnect_nodes.setMinimumWidth(170)
         self.disconnect_button = QtWidgets.QPushButton("断开节点")
@@ -201,6 +212,24 @@ class DeliveryWindow(MainWindow):
         self.pc_time_status = QtWidgets.QLabel()
         node_bar.addWidget(self.time_button)
         node_bar.addWidget(self.pc_time_status)
+        self.single_dac_bar = QtWidgets.QWidget()
+        dac_bar = QtWidgets.QHBoxLayout(self.single_dac_bar)
+        dac_bar.setContentsMargins(0, 0, 0, 0)
+        self.single_scan_button = QtWidgets.QPushButton("DAC 扫描")
+        self.single_dac_value = QtWidgets.QSpinBox()
+        self.single_dac_value.setRange(0, 65535)
+        self.single_dac_value.setValue(32768)
+        self.single_dac_value.setPrefix("DAC ")
+        self.single_set_button = QtWidgets.QPushButton("设置 DAC")
+        self.single_save_button = QtWidgets.QPushButton("保存 DAC")
+        self.single_dac_status = QtWidgets.QLabel()
+        for widget in (self.single_scan_button, self.single_dac_value, self.single_set_button,
+                       self.single_save_button, self.single_dac_status):
+            dac_bar.addWidget(widget)
+        self.single_scan_button.clicked.connect(lambda: self.show_dac_scan(self.disconnect_nodes.currentData()))
+        self.single_set_button.clicked.connect(lambda: self.set_single_node_dac(False))
+        self.single_save_button.clicked.connect(lambda: self.set_single_node_dac(True))
+        node_bar.addWidget(self.single_dac_bar)
         node_bar.addStretch(1)
         root.insertLayout(1, node_bar)
         self.disconnect_button.clicked.connect(self.release_selected_node)
@@ -234,7 +263,10 @@ class DeliveryWindow(MainWindow):
         self.mode_panel = ModePanel()
         self.content_stack.addWidget(self.mode_panel)
         self.dac_scan = FourChannelScan(self)
+        self.single_dac_value.valueChanged.connect(self.dac_scan.dac_value.setValue)
+        self.dac_scan.dac_value.valueChanged.connect(self.single_dac_value.setValue)
         self.mode_panel.scan_button.clicked.connect(self.open_dac_scan)
+        self.mode_panel.channel_box.activated.connect(self.select_waveform_dac_node)
         self.mode_panel.channel_box.currentIndexChanged.connect(self.update_multi_relay_controls)
         self.mode_panel.mode_box.currentIndexChanged.connect(self.update_multi_relay_controls)
         self.legacy_analysis = PlotTools(self.multi_plot, self, pause=self.multi_pause_button, auto_y=self.multi_auto_y)
@@ -249,6 +281,16 @@ class DeliveryWindow(MainWindow):
         if hasattr(self, 'legacy_analysis'):
             self.legacy_analysis.set_traces({n:(f"0x{n:04X}",c) for n,c in self.multi_curves.items()})
 
+    def select_waveform_dac_node(self, *_):
+        key = self.mode_panel.channel_box.currentData()
+        if key and key[1] == 4:
+            self.disconnect_nodes.setCurrentIndex(self.disconnect_nodes.findData(key[0]))
+
+    def on_multi_node_selected(self):
+        super().on_multi_node_selected()
+        if self.delivery_ready and self.content_stack.currentIndex() == 1 and self.dc_mode.isChecked():
+            self.disconnect_nodes.setCurrentIndex(self.disconnect_nodes.findData(self.multi_selected_node_id))
+
     def refresh_multi_scan_plot(self):
         super().refresh_multi_scan_plot()
         if hasattr(self, 'legacy_scan_analysis'):
@@ -261,6 +303,10 @@ class DeliveryWindow(MainWindow):
         cat = self.current_category()
         nodes = [n for n in self.multi_nodes.values() if
             (n.node_id not in self.profile_by_node or MODE_CATEGORY[self.profile_by_node[n.node_id][0]] == cat)]
+        if cat in self.manual_submodes:
+            visible_mode = (self.manual_submodes[cat]
+                            if self.content_stack.currentWidget() is self.mode_panel else None)
+            nodes = [n for n in nodes if self.profile_by_node.get(n.node_id, (None,))[0] == visible_mode]
         ids = [n.node_id for n in nodes]
         if ids != [self.disconnect_nodes.itemData(i) for i in range(self.disconnect_nodes.count())]:
             old = self.disconnect_nodes.currentData()
@@ -283,6 +329,43 @@ class DeliveryWindow(MainWindow):
         self.disconnect_button.setEnabled(bool(enabled))
         self.disconnect_status.setText(request['message'] if request else
             ('请选择节点' if peer is None else ('在线' if peer.online else '连接中' if peer.link_state == 2 else '离线')))
+        self.update_single_dac_controls()
+
+    def update_single_dac_controls(self):
+        if not self.delivery_ready:
+            return
+        typed = self.content_stack.currentWidget() is self.mode_panel
+        mode = self.mode_panel.mode_box.currentData() if typed else None
+        visible = self.current_category() == "直流" and (not typed or mode == 4)
+        self.single_dac_bar.setVisible(visible)
+        node = self.disconnect_nodes.currentData()
+        profile = self.profile_by_node.get(node)
+        target = ((profile and profile[0] == 4) if typed else self.dac_scan.legacy_single(node))
+        online = bool(visible and target and self.dac_scan.live_node(node))
+        self.single_scan_button.setEnabled(online)
+        ready = online and not self.dac_scan.node_busy(node)
+        self.single_set_button.setEnabled(ready)
+        self.single_save_button.setEnabled(ready)
+        setting = self.dac_scan.settings.get((node, None))
+        if not online:
+            text = "请选择在线单路节点"
+        elif setting and setting.pending:
+            text = setting.message
+        elif not ready:
+            text = "节点忙"
+        else:
+            text = setting.message if setting else ""
+        self.single_dac_status.setText(text)
+
+    def set_single_node_dac(self, save):
+        self.update_single_dac_controls()
+        if not self.single_set_button.isEnabled():
+            return
+        node = self.disconnect_nodes.currentData()
+        self.dac_scan.refresh_nodes(node)
+        if self.dac_scan.nodes.currentData() == node and self.dac_scan.channels.currentData() is None:
+            self.dac_scan.dac_value.setValue(self.single_dac_value.value())
+            self.dac_scan.set_dac(save)
 
     def release_selected_node(self):
         self.update_disconnect_controls()
@@ -304,9 +387,12 @@ class DeliveryWindow(MainWindow):
         if self.current_category() != "直流":
             return
         selected = self.mode_panel.channel_box.currentData()
-        self.dac_scan.refresh_nodes(selected[0] if selected else None)
-        if selected and selected[1] == 5:
-            self.dac_scan.channels.setCurrentIndex(self.dac_scan.channels.findData(selected[2]))
+        self.show_dac_scan(selected[0] if selected else None, selected[2] if selected and selected[1] == 5 else None)
+
+    def show_dac_scan(self, node, channel=None):
+        self.dac_scan.refresh_nodes(node)
+        if channel is not None:
+            self.dac_scan.channels.setCurrentIndex(self.dac_scan.channels.findData(channel))
         self.dac_scan.show()
         self.dac_scan.raise_()
         self.dac_scan.activateWindow()
@@ -326,9 +412,12 @@ class DeliveryWindow(MainWindow):
         return super().send_multi(command, payload, node=self.multi_nodes[run.node], scan_id=run.scan_id)
 
     def send_dac_setting(self, setting):
-        if (not self.dac_scan.live_node(setting.node) or not self.dac_scan.supports_setting(setting.node) or
-                self.dac_scan.nodes.currentData() != setting.node or
-                self.dac_scan.channels.currentData() != setting.channel or setting.seq != self.multi_seq or
+        selected = (self.dac_scan.nodes.currentData(), self.dac_scan.channels.currentData())
+        queued = self.dac_scan.batch_matches(MULTI_CMD_SET_DAC, setting.node, setting.channel,
+                                             setting.scan_id, setting.seq) and not setting.save
+        if (self.dac_scan.dac_setting_blocker(setting.node) or
+                (not queued and (selected != (setting.node, setting.channel) or self.dac_scan.batch_busy(setting.node))) or
+                setting.seq != self.multi_seq or
                 self.dac_scan.settings.get((setting.node, setting.channel)) is not setting or
                 any(r.node == setting.node and r.active for r in self.dac_scan.runs.values())):
             return False
@@ -349,11 +438,7 @@ class DeliveryWindow(MainWindow):
                 new_window.port_combo.setCurrentIndex(index)
         QtWidgets.QApplication.instance().delivery_window = new_window
         new_window.show()
-        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.close()
-        # closeEvent has joined the worker. Drop queued serial callbacks to the
-        # retired window, including any late error dialog.
-        QtCore.QCoreApplication.removePostedEvents(self, QtCore.QEvent.MetaCall)
         new_window.raise_()
         new_window.activateWindow()
 
@@ -364,11 +449,31 @@ class DeliveryWindow(MainWindow):
 
     def update_page(self):
         cat = self.current_category()
-        self.mode_panel.set_category(cat)
-        formats = cat in self.announced_categories and cat in self.legacy_categories
-        self.format_filter.setVisible(formats)
-        self.format_filter.setCurrentIndex(int(cat in self.legacy_views))
-        if cat in self.announced_categories and not (formats and cat in self.legacy_views):
+        manual = self.manual_submodes.get(cat)
+        detected = self.detected_submodes.get(cat)
+        legacy_name = "连续波形（兼容）" if cat == "磁场" else "旧单路一对多（兼容）"
+        if cat != self.selector_category:
+            self.selector_category = cat
+            with QtCore.QSignalBlocker(self.submode_box):
+                self.submode_box.clear()
+                self.submode_box.addItem("自动识别", None)
+                for mode, category in MODE_CATEGORY.items():
+                    if category == cat:
+                        self.submode_box.addItem(SUBMODE_NAMES[mode], mode)
+                self.submode_box.addItem(legacy_name, LEGACY_VIEW)
+                self.submode_box.setCurrentIndex(self.submode_box.findData(manual) if manual else 0)
+        auto_name = legacy_name if detected == LEGACY_VIEW else SUBMODE_NAMES.get(detected)
+        auto_text = f"自动识别 · {auto_name}" if auto_name else "自动识别"
+        if self.submode_box.itemText(0) != auto_text:
+            self.submode_box.setItemText(0, auto_text)
+        view = manual or detected
+        # The old single-node format has its own plot, sample timing and DAC controls.
+        if (manual in (4, 6) and cat in self.legacy_categories
+                and not any(p[0] == manual for p in self.profile_by_node.values())):
+            view = LEGACY_VIEW
+        typed_mode = view if isinstance(view, int) else None
+        self.mode_panel.set_category(cat, typed_mode)
+        if typed_mode is not None:
             self.content_stack.setCurrentWidget(self.mode_panel)
         elif cat == "磁场":
             self.content_stack.setCurrentWidget(self.magnetic_panel)
@@ -377,21 +482,24 @@ class DeliveryWindow(MainWindow):
         self.update_multi_relay_controls()
         self.update_disconnect_controls()
 
-    def change_format_filter(self, index):
-        if index:
-            self.legacy_views.add(self.current_category())
+    def change_submode(self, _index):
+        cat = self.current_category()
+        mode = self.submode_box.currentData()
+        if mode is None:
+            self.manual_submodes.pop(cat, None)
         else:
-            self.legacy_views.discard(self.current_category())
+            self.manual_submodes[cat] = mode
         self.update_page()
 
     def receive_category(self, category):
-        if not self.user_selected_category and self.current_category() != category:
+        if (not self.user_selected_category and self.current_category() not in self.manual_submodes
+                and self.current_category() != category):
             {"直流": self.dc_mode, "交流": self.ac_mode, "磁场": self.mag_mode}[category].setChecked(True)
         self.update_page()
 
-    def select_profile(self, kind):
+    def select_profile(self, kind, measurement=False):
         if (kind == MAGNETIC and self.profile_type == self.display_profile == MAGNETIC
-                and "磁场" in self.legacy_categories and not self.magnetic_panel.session_pending):
+                and self.detected_submodes.get("磁场") == LEGACY_VIEW and not self.magnetic_panel.session_pending):
             return  # The 100 Hz waveform updates samples; its controls are already laid out.
         if kind not in (ELECTRIC, MAGNETIC):
             raise ValueError("未知传感器类型")
@@ -406,7 +514,13 @@ class DeliveryWindow(MainWindow):
         self.profile_type = self.display_profile = kind
         # Legacy electric telemetry carries both ADC and lock-in without AC/DC identity.
         category = "磁场" if kind == MAGNETIC else ("直流" if self.dc_mode.isChecked() else "交流")
-        self.legacy_categories.update(["磁场"] if kind == MAGNETIC else ["直流", "交流"])
+        categories = ("磁场",) if kind == MAGNETIC else ("直流", "交流")
+        if measurement:
+            self.legacy_categories.update(categories)
+            for cat in categories:
+                previous = self.detected_submodes.get(cat)
+                if not any(p[0] == previous for p in self.profile_by_node.values()):
+                    self.detected_submodes[cat] = LEGACY_VIEW
         self.receive_category(category)
 
     def remember_mode(self, node, mode, channels, rate):
@@ -415,11 +529,15 @@ class DeliveryWindow(MainWindow):
             raise ValueError("节点模式或采样率与已声明参数不符")
         self.profile_by_node[node] = (mode, channels, rate or (old[2] if old else 0))
         self.profile_type = MAGNETIC if mode in (6, 7) else ELECTRIC
+        if old is None and self.manual_submodes.get(self.current_category()) == mode:
+            self.update_page()
 
     def display_mode(self, mode):
         category = MODE_CATEGORY[mode]
-        if category not in self.announced_categories:
-            self.announced_categories.add(category)
+        self.announced_categories.add(category)
+        previous = self.detected_submodes.get(category)
+        if previous != mode and not any(p[0] == previous for p in self.profile_by_node.values()):
+            self.detected_submodes[category] = mode
             self.receive_category(category)
 
     def accept_measurement(self, m):
@@ -533,24 +651,28 @@ class DeliveryWindow(MainWindow):
                 if self.dac_scan.handle_reply(frame):
                     return True
             known = self.profile_by_node.get(frame.node_id)
-            if known and known[0] in (3,4) and frame.kind in (0x90,0x91,0x92):
+            legacy_scan = (not known and (frame.node_id, frame.scan_id) in self.dac_scan.runs
+                           and self.dac_scan.legacy_single(frame.node_id))
+            if ((known and known[0] in (3,4)) or legacy_scan) and frame.kind in (0x90,0x91,0x92):
                 p = frame.payload
                 rows, times = None, {}
                 flags = frame.flags & ~2
                 if frame.kind == 0x91:
-                    if flags != 0x19 or not p or not 1<=p[0]<=7 or len(p)!=1+32*p[0]:
+                    valid_flags = (1, 9, 0x11, 0x19) if legacy_scan else (0x19,)
+                    if flags not in valid_flags or not p or not p[0] or (not legacy_scan and p[0] > 7):
                         raise ValueError('单路扫描点格式错误')
                     rows = []
-                    for i in range(p[0]):
-                        offset = 1+32*i
-                        index,dac,centi = struct.unpack_from('<BHI',p,offset)
-                        stamp = SampleTime(*struct.unpack_from('<QIIIIB',p,offset+7))
-                        if stamp.state > 2 or (stamp.state == 0) != (stamp.utc_ms == 0):
+                    for (index, dac, value), stamp in decode_measurement_records(frame, scan=True):
+                        if stamp and (stamp.state > 2 or (stamp.state == 0) != (stamp.utc_ms == 0)):
                             raise ValueError('单路扫描时间无效')
-                        rows.append((index,dac,centi));times[index]=stamp
+                        rows.append((index, dac, value if flags & 8 else 100 * value))
+                        if stamp:
+                            times[index] = stamp
                 elif flags != 1 or len(p)!=(11 if frame.kind==0x90 else 5):
                     raise ValueError('单路扫描状态格式错误')
                 self.dac_scan.handle_event(frame,rows,channels=1,times=times)
+                if legacy_scan:
+                    return False  # Also retain the compatibility page's scan plot and CSV.
                 self.display_mode(known[0])
                 return True
             rows = four_channel_legacy(frame)
@@ -587,8 +709,7 @@ class DeliveryWindow(MainWindow):
                     self.remember_mode(frame.node_id, *decode_info(frame.payload))
                     self.node_capabilities[frame.node_id] = frame.payload[10] if len(frame.payload) == 11 else 0
                     self.ensure_multi_node(frame.node_id)
-                    if self.profile_by_node[frame.node_id][0] in (3,4,5):
-                        self.display_mode(self.profile_by_node[frame.node_id][0])
+                    self.display_mode(self.profile_by_node[frame.node_id][0])
                     return True
                 if typed_link:
                     mode, channels = frame.payload[14:]
@@ -597,6 +718,7 @@ class DeliveryWindow(MainWindow):
                         if frame.payload[13] != (2 if mode in (6, 7) else 1):
                             raise ValueError("链路类型与模式不符")
                         self.remember_mode(frame.node_id, mode, channels, 0)
+                        self.display_mode(mode)
                     return False
                 for m in decode_measurements(frame):
                     self.accept_measurement(m)
@@ -618,7 +740,7 @@ class DeliveryWindow(MainWindow):
                     raise ValueError("设备信息格式错误")
                 if p[1]==MAGNETIC and (p[3]!=1 or int.from_bytes(p[4:],"little")!=8000):
                     raise ValueError("磁场设备信息格式错误")
-                self.select_profile(p[1])
+                self.select_profile(p[1], measurement=True)
                 if p[1]==MAGNETIC and self.magnetic_panel.node_id not in (None,frame.node_id):
                     raise ValueError("磁场模式只接收一个节点")
                 self.ensure_multi_node(frame.node_id)
@@ -629,7 +751,7 @@ class DeliveryWindow(MainWindow):
                 if frame.flags == 0x12:
                     self.restore_preview_frame(frame, block)
                     return True
-                self.select_profile(MAGNETIC)
+                self.select_profile(MAGNETIC, measurement=True)
                 panel = self.magnetic_panel
                 expected = None if panel.session_pending or block.burst else panel.expected
                 if not panel.append(frame.node_id,block):return True
@@ -643,7 +765,8 @@ class DeliveryWindow(MainWindow):
             if frame.kind == MULTI_EVT_RELAY_STATE and (len(frame.payload) == 2 or frame.node_id in self.profile_by_node):
                 return False
             if frame.kind in (0x90,0x91,0x92,0x93,0x94):
-                self.select_profile(ELECTRIC)
+                self.select_profile(ELECTRIC, measurement=frame.kind == MULTI_EVT_SENSOR_READINGS
+                                    and bool(decode_measurement_records(frame)))
             if frame.kind==0xA1 and len(frame.payload)>=2 and frame.payload[0]==0 and frame.payload[1]==0:
                 if self.profile_type==MAGNETIC:self.magnetic_panel.session_pending=True
                 self.profile_type=None
@@ -660,13 +783,21 @@ class DeliveryWindow(MainWindow):
             try:self.magnetic_panel.write_csv(path)
             except OSError as exc:self.show_error(str(exc))
 
+    @QtCore.pyqtSlot()
+    def close_on_app_quit(self):
+        if self.worker_thread.isRunning():
+            self.close()
+
     def closeEvent(self, event):
+        self.health_timer.stop()
         if self.time_button.isChecked():
             self.toggle_pc_time(False)
         self.dac_scan.close()
         self.magnetic_panel.timer.stop()
         self.mode_panel.timer.stop()
         super().closeEvent(event)
+        # The worker has stopped. Discard any queued callbacks to this closing session.
+        QtCore.QCoreApplication.removePostedEvents(self, QtCore.QEvent.MetaCall)
 
     def disable_command_controls(self):
         for name in ("multi_dc_controls", "multi_relay_controls"):
@@ -761,6 +892,7 @@ class DeliveryWindow(MainWindow):
                     for r in node.channel_relays.values())):
             node.reports_relay_channels = False
         super().on_multi_relay_reply(node, frame)
+        self.dac_scan.batch_reply(frame)
 
     def update_multi_relay_controls(self, *_):
         if not self.delivery_ready:
@@ -768,13 +900,14 @@ class DeliveryWindow(MainWindow):
         self.dac_scan.update_buttons()
         visible = self.current_category() == "直流"
         mode = self.mode_panel.mode_box.currentData()
-        self.mode_panel.scan_button.setVisible(bool(visible and mode in (None, 3,4,5) and
+        self.mode_panel.scan_button.setVisible(bool(visible and mode in (None, 3,5) and
             (self.dac_scan.runs or any(p[0] in (3,4,5) for p in self.profile_by_node.values()))))
         self.multi_relay_button.setVisible(visible)
         self.multi_relay_status.setVisible(visible)
         node, payload, target_text = self.discharge_target()
         relay = self.relay_command_state(node, payload) if node is not None else None
-        self.multi_relay_button.setEnabled(bool(self.serial_live and relay is not None and self.can_start_multi_relay(node, relay)))
+        self.multi_relay_button.setEnabled(bool(self.serial_live and relay is not None and
+            not self.dac_scan.batch_busy(node.node_id) and self.can_start_multi_relay(node, relay)))
         if not visible:
             return
         if not self.serial_live:
@@ -793,15 +926,18 @@ class DeliveryWindow(MainWindow):
 
     def discharge_scan_channel(self, node_id, channel):
         single = self.dac_scan.channel_count(node_id)==1
+        next_scan = ((self.multi_scan_id + 1) & 0xffff) or 1
+        queued = self.dac_scan.batch_matches(MULTI_CMD_RELAY_DISCHARGE, node_id, channel, next_scan, self.multi_seq)
+        selected = (self.dac_scan.nodes.currentData(), self.dac_scan.channels.currentData())
         if ((channel is not None if single else channel not in range(4)) or not self.dac_scan.live_node(node_id) or
-                self.dac_scan.nodes.currentData() != node_id or self.dac_scan.channels.currentData() != channel):
+                (not queued and (selected != (node_id, channel) or self.dac_scan.batch_busy(node_id)))):
             return False
         node = self.multi_nodes[node_id]
         payload = b'' if single else bytes([channel])
         relay = self.relay_command_state(node, payload)
         if relay is None or not self.can_start_multi_relay(node, relay):
             return False
-        self.multi_scan_id = ((self.multi_scan_id + 1) & 0xffff) or 1
+        self.multi_scan_id = next_scan
         result = super().send_multi(MULTI_CMD_RELAY_DISCHARGE, payload, node=node)
         self.update_multi_relay_controls()
         return result
@@ -819,7 +955,7 @@ class DeliveryWindow(MainWindow):
         if frame_type != MULTI_CMD_RELAY_DISCHARGE or flags or not self.serial_live:
             return False
         node, selected_payload, _ = self.discharge_target()
-        if node is None or payload != selected_payload or not node.online:
+        if node is None or payload != selected_payload or not node.online or self.dac_scan.batch_busy(node.node_id):
             return False
         return super().send_multi(frame_type, payload, node=node)
 
@@ -868,7 +1004,7 @@ class DeliveryWindow(MainWindow):
             self.node_capabilities.clear()
             self.announced_categories.clear()
             self.legacy_categories.clear()
-            self.legacy_views.clear()
+            self.detected_submodes.clear()
             self.mode_panel.reset()
             self.content_stack.setCurrentIndex(1)
             self.update_page()
@@ -939,7 +1075,7 @@ class DeliveryWindow(MainWindow):
             self.node_capabilities.clear()
             self.announced_categories.clear()
             self.legacy_categories.clear()
-            self.legacy_views.clear()
+            self.detected_submodes.clear()
             self.mode_panel.reset()
             self.content_stack.setCurrentIndex(1)
             self.update_page()
@@ -1063,12 +1199,13 @@ def main():
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setFont(QtGui.QFont("Microsoft YaHei UI", 9))
-    window = DeliveryWindow()
-    window.show()
+    app.delivery_window = DeliveryWindow()
+    app.delivery_window.show()
     if args.log:
-        window.import_log_text(read_log(args.log), Path(args.log).name)
+        app.delivery_window.import_log_text(read_log(args.log), Path(args.log).name)
     if args.smoke_test:
         def finish():
+            window = app.delivery_window
             report = {"version": APP_VERSION, "import": window.last_import_summary,
                       "scan_targets": {f"{s.node:04X}/{s.scan_id:04X}": s.channel
                                        for s in window.dac_scan.runs.values()},
@@ -1093,15 +1230,10 @@ def main():
                                          for curve in window.multi_curves.values())}
             if args.report:
                 Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-            window.magnetic_panel.timer.stop()
             window.close()
-            app.quit()
         QtCore.QTimer.singleShot(1500, finish)
     exit_code = app.exec_()
-    # Destroy Qt-owned plot items while QApplication is still alive. Leaving
-    # this to interpreter shutdown can release graphics wrappers out of order.
-    window.close()
-    window.deleteLater()
+    # Flush deferred Qt destruction while QApplication still owns its graphics resources.
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
     sys.exit(exit_code)
 

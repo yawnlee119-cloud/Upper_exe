@@ -183,7 +183,7 @@ class DeliveryChannelControl(unittest.TestCase):
             self.feedback(req, 0x94, b"\x00", seq=43)
             self.assertIn("已断开", self.w.multi_relay_status.text())
         self.w.on_bytes(multi_encode(0x93, 887, flags=8, payload=struct.pack("<BHHIH",1,1,1,1234,42)))
-        self.w.change_format_filter(1)
+        self.w.submode_box.setCurrentIndex(self.w.submode_box.findData("legacy"))
         self.w.multi_selected_node_id = 887
         self.w.update_multi_target_label()
         self.command(887, b"")

@@ -1,7 +1,7 @@
 {
   "dac_scan.py": {
-    "bytes": 23949,
-    "sha256": "5d028af3e954842d67240de01125ffc28d3a90c76836693cde29b5527dec4c12"
+    "bytes": 35227,
+    "sha256": "bc4c28a11c79b521a00cad54fb838c812695f75c8d2bd567dad5551b66ff8d80"
   },
   "launch_utc.py": {
     "bytes": 69,
@@ -12,184 +12,28 @@
     "sha256": "c45f59c8f0520c507f96fef4067851d6a2e53f184d695c7831a6807c045fc237"
   },
   "mode_view.py": {
-    "bytes": 17940,
-    "sha256": "e600ac7d457403cf3dd52f77be02a97a6581fb2d16d1e908873e201fca3c2717"
+    "bytes": 18293,
+    "sha256": "ef2ec3dffd8372512bf37208312ee0355f2e43b09791a0e6d9fe97a2023b7b10"
   },
   "plot_tools.py": {
     "bytes": 7307,
     "sha256": "5cac1f638ea58c7466b8b1a0923d8455b4b238fc3c6d8f645845a5d2f1801837"
   },
   "README.md": {
-    "bytes": 5132,
-    "sha256": "a0aeaf245ffca6b9788bede32ee302da3ce1e82903a69c148dbfed3874abfc42"
+    "bytes": 6460,
+    "sha256": "2d7cd5ab7f91d46c860b7dca5f7bfd4e281b7b7d2e2f9036759a7392fd77c328"
   },
   "requirements.txt": {
     "bytes": 54,
     "sha256": "cc609d28d636c9b3c7abd219d1056b77dc853242f56abab0be402cd6d3c56c91"
   },
+  "sensor_waveform_viewer.py": {
+    "bytes": 146052,
+    "sha256": "933645469654fbf044d26713f392a0c2533f49765e97f84e96d55be55b1e16bc"
+  },
   "SensorWaveformViewer_UTC.spec": {
     "bytes": 599,
     "sha256": "d75fcd1b5a1ef1d293b920f7aac926f2562260551d0126a39ee368ad706ab79b"
-  },
-  "sensor_waveform_viewer.py": {
-    "bytes": 145946,
-    "sha256": "d36cae15ef1af086514e303b789d08753f2d9d5e80bebe1ba69ab3bf192c07d7"
-  },
-  "time_windows.py": {
-    "bytes": 1023,
-    "sha256": "e821bb41e09a34ae374bd550f8d6abeac99da55a50fa4df948df285a3d441685"
-  },
-  "utc_delivery.py": {
-    "bytes": 58155,
-    "sha256": "7499dc1979524faa2ac7da7bdd11f555f5396eabd4f03503d5733ffdb91bf250"
-  },
-  "使用与接线指南.md": {
-    "bytes": 8173,
-    "sha256": "a0841b9fd5bedbab40057a1a0fd9303b23b71ca332354058d556cb3f3974e78a"
-  },
-  "原版文件基线.json": {
-    "bytes": 2823,
-    "sha256": "2864fa7664ada7848be4de9cd847570ec94bb21710ea54881db248f912d5d23e"
-  },
-  "启动UTC交付版.bat": {
-    "bytes": 405,
-    "sha256": "a7c2e8ec3970399f967d3ef7ca423297c407f158324d4be50720c152d7f90813"
-  },
-  "构建与回放.md": {
-    "bytes": 10503,
-    "sha256": "fea14cba907117cd9d72d88f9561d0ae117e33692330786666e35a30aeffab1e"
-  },
-  "tests/test_connection_logging.py": {
-    "bytes": 4267,
-    "sha256": "aec784e0fc3e863f0db3635407a9033484b7185a1d5b0f1a4ddfbb91f17eee80"
-  },
-  "tests/test_dac_scan.py": {
-    "bytes": 12512,
-    "sha256": "e877760b9072d0531b769b087e538fd387d43efa26265848e10dad3fd9235e79"
-  },
-  "tests/test_dc_channel_controls.py": {
-    "bytes": 14957,
-    "sha256": "80a84c1dc8adbb2305e69125f194e1d0b99be694ede90c9cca301e4ed866e154"
-  },
-  "tests/test_dc_single_and_disconnect.py": {
-    "bytes": 6643,
-    "sha256": "d982f5dc1702916475dac9c0a2f9d672ca7a6f65ac9804c09e4ed389b9f5ba44"
-  },
-  "tests/test_eight_nodes.py": {
-    "bytes": 9396,
-    "sha256": "50b61bfdef2f66ef268ea73908ebfe79d8ee7bb48427326b47ccd541ef40ad72"
-  },
-  "tests/test_lockin_precision.py": {
-    "bytes": 11857,
-    "sha256": "744b36d4096a19b925a4af47c57f363c8d8733f6a74c82a18b14d9b16431099b"
-  },
-  "tests/test_magnetic_profile.py": {
-    "bytes": 6153,
-    "sha256": "75e14f01ef7d9c17d05feb04be8773d4a61f4eb144d8b3737fe8b38fbfd0e912"
-  },
-  "tests/test_mode05_groups.py": {
-    "bytes": 6067,
-    "sha256": "35b43fad7a1f8e1569ab2f0582114061bbe066b2bf75d1ababa74ee45418596e"
-  },
-  "tests/test_plot_tools.py": {
-    "bytes": 4558,
-    "sha256": "547208e78fed0b5ea84fece9c8c34e43b3b4327013cd82b5ebf230965de56f22"
-  },
-  "tests/test_relay_discharge.py": {
-    "bytes": 18969,
-    "sha256": "8c1fed67e8c05f43bae29956a0cc2196d5b2ce6169ccb46f9dc8afcf73a9bede"
-  },
-  "tests/test_seven_modes.py": {
-    "bytes": 6811,
-    "sha256": "5ffaa957c0c4fb5d8a47b63549c9acccb7a1d567e4769877ddac15f02df363f7"
-  },
-  "tests/test_utc_delivery.py": {
-    "bytes": 8668,
-    "sha256": "ec34621429a9ed58c5e5bf235e800ca51c7f8ef98349b47dac0c1b7abd0f74f5"
-  },
-  "tests/test_waveform_time_units.py": {
-    "bytes": 6233,
-    "sha256": "3a04d9465ddcef2886457ba8efde5136f28485ea6a0465daf7148bfbde560368"
-  },
-  "tests/verify_playback.py": {
-    "bytes": 4059,
-    "sha256": "fc7ba0fa55a49c01f3f17a8ab2acf7127dc5177b83ff35341ae48f8fefefded8"
-  },
-  "tools/package_release.py": {
-    "bytes": 1536,
-    "sha256": "8a5188de8c506328a559a2d22c450be167e8446c38961c7e33ec6057bd13e60e"
-  },
-  "tools/preview_profiles.py": {
-    "bytes": 1907,
-    "sha256": "48a02f82fcf10b4e2a2c4daf072781a547da71fece5e1645f4251f9f692cb1c7"
-  },
-  "tools/verify_release.py": {
-    "bytes": 3082,
-    "sha256": "52f8317e649648ff830d1d2de3d3ed28ce1ea81ba8a4753800c12b3646672dd1"
-  },
-  "验证/DAC设置保存界面.png": {
-    "bytes": 40898,
-    "sha256": "6c47d83b6dc9f1a84f0fc31862c81cee61bee1a097283d5e9e33be5f67ad0a82"
-  },
-  "验证/EXE启动与日志验证.json": {
-    "bytes": 461,
-    "sha256": "b393e56a33d5f039016e353ccd30eb9554cfae50c887472f4af45b2de199af86"
-  },
-  "验证/EXE四节点10Hz验证.json": {
-    "bytes": 1890,
-    "sha256": "a4a438422e2781eb935f02a6163c09547e45b11e32efa4945ea3e4cc02fcc668"
-  },
-  "验证/EXE磁场连续波形验证.json": {
-    "bytes": 465,
-    "sha256": "676a15c2a9512a4e1153d4fbbdea64cdcf763c2dbfc37493e220f8583aabaaec"
-  },
-  "验证/EXE磁场验证.json": {
-    "bytes": 463,
-    "sha256": "e9924a6e4387d2d2126c9de110964622e137f65aa834e4f10728a109ac9ed1ef"
-  },
-  "验证/EXE重复退出验证.json": {
-    "bytes": 603,
-    "sha256": "191d4ed9561db476959b682c299a470e97ff3b4866773726a1d2ff1aa160dbd7"
-  },
-  "验证/单路DAC扫描.png": {
-    "bytes": 51385,
-    "sha256": "b6c59396959786d9c572b0dca22c82aed8813643bd48e69d7ca21bfdedb2646b"
-  },
-  "验证/室内日志界面.png": {
-    "bytes": 101823,
-    "sha256": "fe3e2ad27fb4d8de97ed459a7f7c7aef8674bd7b473d0ca3c68076f8ce9ecb16"
-  },
-  "验证/室内日志读数.csv": {
-    "bytes": 18136,
-    "sha256": "8c2fdd0691a6375a894eb12936809ad653eb77135750a824cbb954b0e5e9cd13"
-  },
-  "验证/打包日志.txt": {
-    "bytes": 10819,
-    "sha256": "a0a3fd74cbe6f74f0cf8057619011206f776659eb4b2abfefc8f4b494f84f95d"
-  },
-  "验证/波形读点与统计.png": {
-    "bytes": 152502,
-    "sha256": "7464d99396c8a217926edf70671e214990a7107f3496a6d3386697c165802afb"
-  },
-  "验证/测试日志.txt": {
-    "bytes": 104,
-    "sha256": "daaaef8d6e5f4ace78b3bbb051516e48e7dd20ddb1c38500ba66f4111d98a1d5"
-  },
-  "验证/电场模式界面.png": {
-    "bytes": 153538,
-    "sha256": "b33ff1192b8dc7ce4e5f06c261f433e7981a545e11b7c18fea95d9b49c2149b8"
-  },
-  "验证/磁场模式界面.png": {
-    "bytes": 121775,
-    "sha256": "c0afeafcdafb1c1404c0be72beeb287b16c521f6fc07279cb3659d4e17643a57"
-  },
-  "验证/磁场连续波形.png": {
-    "bytes": 102213,
-    "sha256": "7204289347df72ed28a2524eaddcb8d7ed1ad2274d5c988a8127e7ebe847bfc6"
-  },
-  "验证/验证结果.json": {
-    "bytes": 4682,
-    "sha256": "95a05773f22de63d876e493e5fdc246e3797c177c4bb1aa3ea4cc8161df50233"
   },
   "tests/fixtures/indoor_uart.jsonl": {
     "bytes": 38624,
@@ -231,8 +75,112 @@
     "bytes": 804,
     "sha256": "8bd58ca5d7f364e0e5be9a10d3a92b7d5792dfaf9dc4b6bd16f7e09c0a0d2b5d"
   },
+  "tests/test_connection_logging.py": {
+    "bytes": 4267,
+    "sha256": "aec784e0fc3e863f0db3635407a9033484b7185a1d5b0f1a4ddfbb91f17eee80"
+  },
+  "tests/test_dac_scan.py": {
+    "bytes": 21403,
+    "sha256": "a7c67a6231c76153e00db343fe775b0ea41180b91e9e06480196030510b4bf3d"
+  },
+  "tests/test_dc_channel_controls.py": {
+    "bytes": 15000,
+    "sha256": "608a430565b7dc203de533066ecb49c0b1f5105c4803e069247888f31e17bfe9"
+  },
+  "tests/test_dc_single_and_disconnect.py": {
+    "bytes": 9949,
+    "sha256": "b45c72b23e39f0cdc6da1c3834d3bba7fb3ee4b234d46b8b0b9d4a4d0b767746"
+  },
+  "tests/test_eight_nodes.py": {
+    "bytes": 9396,
+    "sha256": "50b61bfdef2f66ef268ea73908ebfe79d8ee7bb48427326b47ccd541ef40ad72"
+  },
+  "tests/test_lockin_precision.py": {
+    "bytes": 11857,
+    "sha256": "744b36d4096a19b925a4af47c57f363c8d8733f6a74c82a18b14d9b16431099b"
+  },
+  "tests/test_magnetic_profile.py": {
+    "bytes": 6153,
+    "sha256": "75e14f01ef7d9c17d05feb04be8773d4a61f4eb144d8b3737fe8b38fbfd0e912"
+  },
+  "tests/test_mode05_groups.py": {
+    "bytes": 6067,
+    "sha256": "35b43fad7a1f8e1569ab2f0582114061bbe066b2bf75d1ababa74ee45418596e"
+  },
+  "tests/test_plot_tools.py": {
+    "bytes": 4558,
+    "sha256": "547208e78fed0b5ea84fece9c8c34e43b3b4327013cd82b5ebf230965de56f22"
+  },
+  "tests/test_relay_discharge.py": {
+    "bytes": 19014,
+    "sha256": "c5a2592a3eb3323dab6ba3f31d8e3a036b172e380e81ff13415c633477db9b05"
+  },
+  "tests/test_seven_modes.py": {
+    "bytes": 10866,
+    "sha256": "9730ff1ede56009ff1e53ebc69cd30a857055223aea19c18f7cdd26cf394de4f"
+  },
+  "tests/test_utc_delivery.py": {
+    "bytes": 8668,
+    "sha256": "ec34621429a9ed58c5e5bf235e800ca51c7f8ef98349b47dac0c1b7abd0f74f5"
+  },
+  "tests/test_waveform_time_units.py": {
+    "bytes": 6233,
+    "sha256": "3a04d9465ddcef2886457ba8efde5136f28485ea6a0465daf7148bfbde560368"
+  },
+  "tests/test_window_shutdown.py": {
+    "bytes": 2123,
+    "sha256": "87c6e73ee968b1f9b48fcc565c3ce97295744c5254ea67dde3d139376bf57749"
+  },
+  "tests/verify_playback.py": {
+    "bytes": 4059,
+    "sha256": "fc7ba0fa55a49c01f3f17a8ab2acf7127dc5177b83ff35341ae48f8fefefded8"
+  },
+  "time_windows.py": {
+    "bytes": 1023,
+    "sha256": "e821bb41e09a34ae374bd550f8d6abeac99da55a50fa4df948df285a3d441685"
+  },
+  "tools/package_release.py": {
+    "bytes": 1536,
+    "sha256": "8a5188de8c506328a559a2d22c450be167e8446c38961c7e33ec6057bd13e60e"
+  },
+  "tools/preview_profiles.py": {
+    "bytes": 1907,
+    "sha256": "48a02f82fcf10b4e2a2c4daf072781a547da71fece5e1645f4251f9f692cb1c7"
+  },
+  "tools/verify_release.py": {
+    "bytes": 3082,
+    "sha256": "52f8317e649648ff830d1d2de3d3ed28ce1ea81ba8a4753800c12b3646672dd1"
+  },
+  "utc_delivery.py": {
+    "bytes": 65931,
+    "sha256": "301ecf6afb03dcc4f0471b7317d099c16e0940788585594345d1e940cd42957a"
+  },
+  "使用与接线指南.md": {
+    "bytes": 8173,
+    "sha256": "a0841b9fd5bedbab40057a1a0fd9303b23b71ca332354058d556cb3f3974e78a"
+  },
+  "原版文件基线.json": {
+    "bytes": 2823,
+    "sha256": "2864fa7664ada7848be4de9cd847570ec94bb21710ea54881db248f912d5d23e"
+  },
+  "启动UTC交付版.bat": {
+    "bytes": 379,
+    "sha256": "e2a60c0b1f35dbfcaea2a585a6ede2376145acf6ae67d52de5588e7060ad6edb"
+  },
+  "构建与回放.md": {
+    "bytes": 12762,
+    "sha256": "04c8eccc74479f91006306519bc015c1e44cbd650b9a536036b67b5120cdf414"
+  },
+  "验证/EXE重复退出验证.json": {
+    "bytes": 305,
+    "sha256": "2322ff1763b9ebf62ade5c8513f40dd33bdfb04f7be5a7389e08bf493e7a3954"
+  },
+  "验证/串口上位机回放.json": {
+    "bytes": 10868,
+    "sha256": "198d05c236a78f02e29ec15c10d591dd56d54340b5af37f84dfed812098d3a6c"
+  },
   "../传感器波形查看器_UTC交付版.exe": {
-    "bytes": 54101209,
-    "sha256": "d1fcc843e0cc1b4d20b8cff07a33be7263aabe25e6ab6c4734bddbd83fc4f04f"
+    "bytes": 54109892,
+    "sha256": "4af0a37155acacab83593abf61e07308108cbb350b7a05da013bd8cff870673f"
   }
 }

@@ -1,0 +1,509 @@
+{
+  "seven_modes_uart": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 20,
+      "samples": 20,
+      "nodes": 7,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {
+      "1006/6/0": {
+        "values": 2,
+        "breaks": 0
+      }
+    },
+    "mode_channels": {
+      "1001/1/0": 2,
+      "1002/2/0": 2,
+      "1002/2/1": 2,
+      "1002/2/2": 2,
+      "1002/2/3": 2,
+      "1003/3/0": 2,
+      "1004/4/0": 1,
+      "1005/5/0": 1,
+      "1005/5/1": 1,
+      "1005/5/2": 1,
+      "1005/5/3": 1,
+      "1006/6/0": 2,
+      "1007/7/0": 1
+    },
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "indoor_uart": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 278,
+      "samples": 150,
+      "nodes": 1,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {},
+    "mode_channels": {},
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 150
+  },
+  "magnetic_uart": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 101,
+      "samples": 9600,
+      "nodes": 1,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {},
+    "mode_channels": {},
+    "magnetic_points": 9600,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "mode05_slots": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 20,
+      "samples": 20,
+      "nodes": 1,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {
+      "BB05/5/0": {
+        "values": 3,
+        "breaks": 0
+      },
+      "BB05/5/1": {
+        "values": 3,
+        "breaks": 0
+      },
+      "BB05/5/2": {
+        "values": 3,
+        "breaks": 0
+      },
+      "BB05/5/3": {
+        "values": 3,
+        "breaks": 0
+      }
+    },
+    "mode_channels": {
+      "BB05/5/0": 5,
+      "BB05/5/1": 5,
+      "BB05/5/2": 5,
+      "BB05/5/3": 5
+    },
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "mode05_eight_nodes": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 136,
+      "samples": 128,
+      "nodes": 8,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {
+      "BB03/5/0": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB04/5/0": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB05/5/0": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB06/5/0": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB07/5/0": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB03/5/1": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB04/5/1": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB05/5/1": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB06/5/1": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB07/5/1": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB03/5/2": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB04/5/2": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB05/5/2": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB06/5/2": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB07/5/2": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB03/5/3": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB04/5/3": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB05/5/3": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB06/5/3": {
+        "values": 2,
+        "breaks": 0
+      },
+      "BB07/5/3": {
+        "values": 2,
+        "breaks": 0
+      }
+    },
+    "mode_channels": {
+      "BB00/5/0": 4,
+      "BB01/5/0": 4,
+      "BB02/5/0": 4,
+      "BB03/5/0": 4,
+      "BB04/5/0": 4,
+      "BB05/5/0": 4,
+      "BB06/5/0": 4,
+      "BB07/5/0": 4,
+      "BB00/5/1": 4,
+      "BB01/5/1": 4,
+      "BB02/5/1": 4,
+      "BB03/5/1": 4,
+      "BB04/5/1": 4,
+      "BB05/5/1": 4,
+      "BB06/5/1": 4,
+      "BB07/5/1": 4,
+      "BB00/5/2": 4,
+      "BB01/5/2": 4,
+      "BB02/5/2": 4,
+      "BB03/5/2": 4,
+      "BB04/5/2": 4,
+      "BB05/5/2": 4,
+      "BB06/5/2": 4,
+      "BB07/5/2": 4,
+      "BB00/5/3": 4,
+      "BB01/5/3": 4,
+      "BB02/5/3": 4,
+      "BB03/5/3": 4,
+      "BB04/5/3": 4,
+      "BB05/5/3": 4,
+      "BB06/5/3": 4,
+      "BB07/5/3": 4
+    },
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "mode05_dac_scan": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 11,
+      "samples": 4,
+      "nodes": 1,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {
+      "BB05/2345": null
+    },
+    "scan_sweeps": [
+      {
+        "node": 47877,
+        "scan_id": 9029,
+        "points": 5,
+        "expected": 5,
+        "restored": 1500
+      }
+    ],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {
+      "BB05/5/0": {
+        "values": 1,
+        "breaks": 0
+      },
+      "BB05/5/1": {
+        "values": 1,
+        "breaks": 0
+      },
+      "BB05/5/2": {
+        "values": 1,
+        "breaks": 0
+      },
+      "BB05/5/3": {
+        "values": 1,
+        "breaks": 0
+      }
+    },
+    "mode_channels": {
+      "BB05/5/0": 1,
+      "BB05/5/1": 1,
+      "BB05/5/2": 1,
+      "BB05/5/3": 1
+    },
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "mode05_four_nodes_10hz": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 408,
+      "samples": 1600,
+      "nodes": 4,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {
+      "BB01/5/0": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB01/5/1": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB01/5/2": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB01/5/3": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB02/5/0": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB02/5/1": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB02/5/2": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB02/5/3": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB03/5/0": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB03/5/1": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB03/5/2": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB03/5/3": {
+        "values": 21,
+        "breaks": 0
+      },
+      "BB04/5/0": {
+        "values": 22,
+        "breaks": 0
+      },
+      "BB04/5/1": {
+        "values": 22,
+        "breaks": 0
+      },
+      "BB04/5/2": {
+        "values": 22,
+        "breaks": 0
+      },
+      "BB04/5/3": {
+        "values": 22,
+        "breaks": 0
+      }
+    },
+    "mode_channels": {
+      "BB01/5/0": 100,
+      "BB01/5/1": 100,
+      "BB01/5/2": 100,
+      "BB01/5/3": 100,
+      "BB02/5/0": 100,
+      "BB02/5/1": 100,
+      "BB02/5/2": 100,
+      "BB02/5/3": 100,
+      "BB03/5/0": 100,
+      "BB03/5/1": 100,
+      "BB03/5/2": 100,
+      "BB03/5/3": 100,
+      "BB04/5/0": 100,
+      "BB04/5/1": 100,
+      "BB04/5/2": 100,
+      "BB04/5/3": 100
+    },
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "mode05_single_channel_scan": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 3,
+      "samples": 0,
+      "nodes": 1,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {
+      "2345/0009": 2
+    },
+    "scan_sweeps": [
+      {
+        "node": 9029,
+        "scan_id": 9,
+        "points": 2,
+        "expected": 2,
+        "restored": 999
+      }
+    ],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {},
+    "mode_channels": {},
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "single_dc_dac_scan": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 8,
+      "samples": 0,
+      "nodes": 2,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {
+      "3303/0003": null,
+      "4404/0004": null
+    },
+    "scan_sweeps": [
+      {
+        "node": 13059,
+        "scan_id": 3,
+        "points": 1,
+        "expected": 2,
+        "restored": 1234
+      },
+      {
+        "node": 17412,
+        "scan_id": 4,
+        "points": 1,
+        "expected": 2,
+        "restored": 4321
+      }
+    ],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {},
+    "mode_channels": {},
+    "magnetic_points": 0,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  },
+  "magnetic_continuous_adc4": {
+    "version": "2026.11.26.6",
+    "import": {
+      "frames": 200,
+      "samples": 16000,
+      "nodes": 1,
+      "rejected_log_frames": 0
+    },
+    "scan_targets": {},
+    "scan_sweeps": [],
+    "serial_baud": 2000000,
+    "dc_discharge_enabled": false,
+    "view_window_s": 2.0,
+    "displayed_tracks": {},
+    "mode_channels": {},
+    "magnetic_points": 16000,
+    "magnetic_gaps": 0,
+    "magnetic_capture_gaps": 0,
+    "magnetic_visible_breaks": 0,
+    "plot_points": 0
+  }
+}

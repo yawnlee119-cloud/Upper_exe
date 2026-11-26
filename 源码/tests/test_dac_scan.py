@@ -10,9 +10,10 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dac_scan import PARAMETERS
+from dac_scan import PARAMETERS, rightmost_dac
 from sensor_waveform_viewer import MultiFrameParser, QtWidgets, multi_encode
 from test_dc_channel_controls import MemoryPort
+from test_mode05_groups import group
 from test_seven_modes import wire
 from utc_delivery import DeliveryWindow
 
@@ -196,8 +197,12 @@ class FourChannelScanTest(unittest.TestCase):
         self.open_scan()
         self.d.nodes.setCurrentIndex(self.d.nodes.findData(0xbb05))
         self.d.channels.setCurrentIndex(3)
-        self.assertFalse(self.d.set_button.isEnabled())
         info = struct.pack("<BBBBIBBB", 2, 1, 2, 2, 8000, 5, 4, 7)
+        for old_info in (info[:-1], info[:-1] + b"\x03"):
+            self.w.on_bytes(self.event(0x96, 0xbb05, 0, old_info, 0))
+            self.d.update_buttons()
+            self.assertFalse(self.d.set_button.isEnabled())
+            self.assertFalse(self.d.save_button.isEnabled())
         self.w.on_bytes(self.event(0x96, 0xbb05, 0, info, 0))
         self.d.update_buttons()
         self.d.dac_value.setValue(12345)
@@ -237,3 +242,185 @@ class FourChannelScanTest(unittest.TestCase):
         self.assertFalse(self.d.set_button.isEnabled())
         self.assertFalse(self.d.save_button.isEnabled())
         self.assertIn('连接中断',self.d.dac_status.text())
+
+    def test_late_serial_attach_allows_targeted_write_and_save(self):
+        frames = self.capture_commands()
+        node = 0xbb05
+        self.w.on_bytes(group(node))
+        self.w.mode_panel.scan_button.click()
+        self.assertEqual(self.d.nodes.currentData(), node)
+        self.assertNotIn(node, self.w.node_capabilities)
+        self.d.channels.setCurrentIndex(self.d.channels.findData(2))
+        self.d.dac_value.setValue(12345)
+        self.assertFalse(frames)
+        cmd = self.command(self.d.set_button)
+        self.assertEqual((cmd.node_id, cmd.kind, cmd.flags, cmd.payload),
+                         (node, 0x11, 0, struct.pack('<HB', 12345, 2)))
+        self.batch_feedback(cmd, status=7)
+        self.assertIn('不支持', self.d.dac_status.text())
+        self.assertEqual(len(frames), 1)
+        saved = self.command(self.d.save_button)
+        self.assertEqual((saved.node_id, saved.kind, saved.flags, saved.payload),
+                         (node, 0x11, 4, cmd.payload))
+        self.batch_feedback(cmd)
+        self.assertFalse(self.d.save_button.isEnabled())
+        self.batch_feedback(saved)
+        self.assertIn('已保存', self.d.dac_status.text())
+
+    def test_late_serial_attach_batch_keeps_ack_and_rejection_separate(self):
+        for node in (101, 102):
+            self.scan_curve(5, node, 1, 100, announce=False)
+        self.w.open_dac_scan()
+        frames = self.capture_commands()
+        self.d.target_y.setValue(.50)
+        self.d.uniform_button.click()
+        self.assertEqual([f.node_id for f in frames], [101, 102])
+        self.batch_feedback(frames[0], status=7)
+        for ch in range(4):
+            f = frames[1 + ch]
+            self.assertEqual((f.node_id, f.kind, struct.unpack('<HB', f.payload)),
+                             (102, 0x11, (130 + 2 * ch, ch)))
+            self.batch_feedback(f)
+        self.assertEqual(len(frames), 5)
+        self.assertIn('已确认 4/8 · 异常 4', self.d.batch_status.text())
+        self.assertIn('不支持', self.d.batch_status.toolTip())
+
+    def scan_curve(self, mode, node, scan, base, channel=None, reason=0, omit=None, announce=True):
+        count = 4 if mode == 5 else 1
+        info = struct.pack("<BBBBIBBB", 2, 1, 2, 2, 8000, mode, count, 7)
+        if announce:
+            self.w.on_bytes(self.event(0x96, node, 0, info, 0))
+        self.w.on_bytes(wire(mode, node=node, timed=False))
+        flags = 0x41 if mode == 5 else 1
+        begin = PARAMETERS.pack(base, base+40, 3, 20, 1) + bytes(2)
+        if channel is not None:
+            begin += bytes([channel])
+        self.w.on_bytes(self.event(0x90, node, scan, begin, flags))
+        for i, height in enumerate((0, 100, 0)):
+            if i == omit:
+                continue
+            point = struct.pack("<BBH", 1, i, base + 20*i)
+            if count == 4:
+                point += struct.pack("<IIII", *(height + 10*ch for ch in range(4)))
+            else:
+                point += struct.pack("<I", height) + bytes(25)
+            self.w.on_bytes(self.event(0x91, node, scan, point, 0x49 if mode == 5 else 0x19))
+        self.w.on_bytes(self.event(0x92, node, scan, struct.pack("<BHH", reason, 3, base), flags))
+
+    def capture_commands(self):
+        frames = []
+        self.w.request_write.connect(lambda raw: frames.extend(MultiFrameParser().feed(raw)))
+        return frames
+
+    def batch_feedback(self, frame, status=0, seq=None):
+        self.w.on_bytes(self.event(0x81 if status else 0x80, frame.node_id, frame.scan_id,
+                                  bytes((frame.kind, status)), 0, frame.seq if seq is None else seq))
+
+    def test_rightmost_interpolation_descending_plateau_and_gap(self):
+        for xs in ([10,31,52,73,94], [94,73,52,31,10]):
+            points = {i:(x,y) for i,(x,y) in enumerate(zip(xs,(0,100,50,50,0)))}
+            self.assertEqual(rightmost_dac(points,0,50), max(xs[2],xs[3],(xs[0]+xs[1]+1)//2))
+            self.assertEqual(rightmost_dac(points,0,0),94)
+            self.assertIsNone(rightmost_dac(points,0,101))
+        self.assertIsNone(rightmost_dac({0:(0,0),2:(100,100)},0,50))
+
+    def test_four_nodes_uniform_dac_and_all_discharge(self):
+        nodes = range(500, 504)
+        for node in nodes:
+            self.scan_curve(5, node, 1, 100*(node-500))
+        self.scan_curve(5, 503, 2, 2000, channel=2)
+        self.w.open_dac_scan()
+        frames = self.capture_commands()
+        self.d.target_y.setValue(.50)
+        self.d.uniform_button.click()
+        self.assertEqual([f.node_id for f in frames], list(nodes))
+        self.assertFalse(self.d.discharge_all_button.isEnabled())
+        self.batch_feedback(frames[0], seq=frames[0].seq+1)
+        self.assertEqual(len(frames),4)
+        for i in range(16):
+            frame = frames[i]
+            ch = i//4
+            self.assertEqual((frame.kind,frame.flags,frame.node_id), (0x11,0,nodes[i%4]))
+            base = 2000 if ch == 2 and frame.node_id == 503 else 100*(frame.node_id-500)
+            self.assertEqual(struct.unpack('<HB',frame.payload),(base+30+2*ch,ch))
+            self.batch_feedback(frame)
+        self.assertIn("16/16",self.d.batch_status.text())
+        frames.clear()
+        self.d.discharge_all_button.click()
+        self.assertEqual(len(frames),4)
+        for i in range(16):
+            f=frames[i]
+            self.assertEqual((f.kind,f.node_id,f.payload),(0x17,nodes[i%4],bytes([i//4])))
+            self.batch_feedback(f)
+        self.assertEqual(len({(f.scan_id,f.seq) for f in frames}),16)
+        self.assertIn("16/16",self.d.batch_status.text())
+
+    def test_single_mode_batch_and_no_partial_settings(self):
+        for node in range(10,18):
+            self.scan_curve(4,node,1,100*node,omit=1 if node==17 else None)
+        self.w.open_dac_scan()
+        frames=self.capture_commands()
+        self.d.target_y.setValue(.5)
+        self.d.uniform_button.click()
+        self.assertFalse(frames)
+        self.assertIn("缺少完整扫描",self.d.batch_status.text())
+        self.scan_curve(4,17,2,1700)
+        self.d.target_y.setValue(2.0)
+        self.d.uniform_button.click()
+        self.assertFalse(frames)
+        self.assertIn("超出",self.d.batch_status.text())
+        self.d.target_y.setValue(.5)
+        self.d.uniform_button.click()
+        self.assertEqual([(f.node_id,struct.unpack('<H',f.payload)[0]) for f in frames],
+                         [(n,100*n+30) for n in range(10,18)])
+        for f in frames:
+            self.batch_feedback(f)
+        frames.clear()
+        self.d.discharge_all_button.click()
+        self.assertEqual([(f.node_id,f.payload) for f in frames],[(n,b'') for n in range(10,18)])
+
+    def test_batch_timeout_disconnect_and_mode_scope(self):
+        self.scan_curve(5,100,1,0)
+        self.scan_curve(5,101,1,200)
+        self.w.open_dac_scan()
+        frames=self.capture_commands()
+        self.d.target_y.setValue(.50)
+        self.d.uniform_button.click()
+        self.assertEqual(len(frames),2)
+        self.w.on_bytes(self.event(0xa1,100,0,bytes(16),0))
+        self.d.batch[4].deadline = 0
+        self.d.tick()
+        for frame in frames:
+            self.batch_feedback(frame)
+        self.assertEqual(len(frames),2)
+        self.assertIn("异常 8",self.d.batch_status.text())
+        self.w.on_bytes(wire(5,node=100,timed=False))
+        self.w.node_capabilities[100]=7
+        self.d.uniform_button.click()
+        self.assertEqual(len(frames),2)
+        self.assertIn("缺少完整扫描",self.d.batch_status.text())
+        self.w.on_bytes(wire(3,node=103,timed=False))
+        self.d.refresh_nodes(103)
+        self.assertFalse(self.d.discharge_all_button.isVisible())
+        self.d.start_batch(0x17)
+        self.assertEqual(len(frames),2)
+
+    def test_batch_uses_last_complete_curve_and_matches_each_device_reply(self):
+        self.scan_curve(5,101,1,300)
+        self.scan_curve(5,101,2,1000,channel=1,reason=1)
+        self.w.open_dac_scan()
+        frames=self.capture_commands()
+        self.d.target_y.setValue(.50)
+        self.w.node_capabilities[101]=3
+        self.d.uniform_button.click()
+        self.assertFalse(frames)
+        self.w.node_capabilities[101]=7
+        self.d.uniform_button.click()
+        self.batch_feedback(frames[0],status=6)
+        self.assertEqual(struct.unpack('<HB',frames[1].payload),(332,1))
+        self.batch_feedback(frames[0])
+        self.assertEqual(len(frames),2)
+        for i in range(1,4):
+            self.batch_feedback(frames[i])
+        self.assertIn("已确认 3/4 · 异常 1",self.d.batch_status.text())
+        self.assertIn("设备忙",self.d.batch_status.toolTip())

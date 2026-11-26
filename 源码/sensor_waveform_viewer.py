@@ -1261,11 +1261,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.multi_relay_button = QtWidgets.QPushButton("继电器放电")
         self.multi_relay_button.setEnabled(False)
         self.multi_relay_button.clicked.connect(self.start_multi_relay_discharge)
-        self.multi_relay_button.setToolTip("向选中的在线节点发送 1 s 放电请求")
+        self.multi_relay_button.setToolTip("向选中的在线节点发送 2 s 放电请求")
         self.multi_relay_status = QtWidgets.QLabel("状态未知（等待设备上报）")
         self.multi_relay_status.setWordWrap(True)
         relay_hint = QtWidgets.QLabel(
-            "传感器将 PD7 拉高 1 s 后自动拉低。断连时放电继续，状态以设备反馈为准。"
+            "传感器将 放电输出 拉高 2 s 后自动拉低。断连时放电继续，状态以设备反馈为准。"
         )
         relay_hint.setWordWrap(True)
         relay_layout.addWidget(self.multi_relay_button, 0, 0)
@@ -1935,7 +1935,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     self.log_event(
                         "连接", "link", "收到传感器读数；链路状态恢复为可用", identity, color
                     )
-                node.legacy_reading_confirmed = True
+                if len(readings) == 1 and not frame.flags & 0x40:
+                    node.legacy_reading_confirmed = True
                 now = self.input_timestamp if self.input_timestamp is not None else time.time()
                 for sample_index, ((seq, dac, lockin, adc), sample_time) in enumerate(readings):
                     if high_precision:
@@ -2213,16 +2214,16 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             state = {
                 "unknown": "状态未知（等待设备上报）",
-                "waiting_ack": "等待确认（已发送 1 s 放电请求）",
+                "waiting_ack": "等待确认（已发送 2 s 放电请求）",
                 "waiting_state": "已确认，等待设备状态",
-                "active": "正在放电：PD7 高电平（等待设备自动拉低）",
-                "low": "PD7 低电平",
+                "active": "正在放电：放电输出 高电平（等待设备自动拉低）",
+                "low": "放电输出 低电平",
                 "busy": "设备忙，等待状态反馈",
                 "timeout": "状态未知（反馈超时，可重试）",
                 "rejected": f"状态未知（请求被拒绝：{node.relay_detail}；可重试）",
             }.get(node.relay_phase, "状态未知")
             if node.relay_phase == "active" and node.relay_level == 0:
-                state = "PD7 低电平；等待当前放电请求反馈"
+                state = "放电输出 低电平；等待当前放电请求反馈"
         self.multi_relay_status.setText(prefix + state)
 
     def start_multi_relay_discharge(self):
@@ -2234,7 +2235,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.multi_scan_id = ((self.multi_scan_id + 1) & 0xFFFF) or 1
         if not self.send_multi(MULTI_CMD_RELAY_DISCHARGE):
             return False
-        self.status_left.setText(f"已向 NodeId 0x{node.node_id:04X} 请求继电器放电 1 s")
+        self.status_left.setText(f"已向 NodeId 0x{node.node_id:04X} 请求继电器放电 2 s")
         self.update_multi_relay_controls()
         return True
 

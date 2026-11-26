@@ -136,7 +136,9 @@ class ModePanel(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         controls = QtWidgets.QHBoxLayout()
-        self.mode_box = QtWidgets.QComboBox()
+        # The second-row selector owns navigation; this model tracks the plotted mode.
+        self.mode_box = QtWidgets.QComboBox(self)
+        self.mode_box.hide()
         self.channel_box = QtWidgets.QComboBox()
         self.duration = TimeWindowSelector()
         self.hold = QtWidgets.QCheckBox("保留全部")
@@ -144,7 +146,7 @@ class ModePanel(QtWidgets.QWidget):
         self.export = QtWidgets.QPushButton("导出 CSV")
         self.clear = QtWidgets.QPushButton("清空")
         self.scan_button = QtWidgets.QPushButton("DAC 扫描")
-        for widget in (self.mode_box, self.channel_box, QtWidgets.QLabel("时窗"), self.duration,
+        for widget in (self.channel_box, QtWidgets.QLabel("时窗"), self.duration,
                        self.hold, self.pause, self.export, self.scan_button, self.clear):
             controls.addWidget(widget)
         controls.addStretch(1)
@@ -159,6 +161,7 @@ class ModePanel(QtWidgets.QWidget):
         layout.addWidget(self.analysis)
         layout.addWidget(self.plot, 1)
         self.category = "交流"
+        self.requested_mode = None
         self.curves = {}
         self.mode_windows = {}
         self.reset()
@@ -212,18 +215,22 @@ class ModePanel(QtWidgets.QWidget):
         for key in [key for key in self.latest if key[0] == node]:
             del self.latest[key]
 
-    def set_category(self, category):
-        if category != self.category:
+    def set_category(self, category, mode=None):
+        if (category, mode) != (self.category, self.requested_mode):
             self.category = category
+            self.requested_mode = mode
             self.populate_modes()
 
     def populate_modes(self):
         old = self.mode_box.currentData()
         self.mode_box.blockSignals(True)
         self.mode_box.clear()
-        for mode in sorted({k[1] for k in self.streams if MODE_CATEGORY[k[1]] == self.category}):
+        modes = {k[1] for k in self.streams if MODE_CATEGORY[k[1]] == self.category}
+        if self.requested_mode is not None:
+            modes.add(self.requested_mode)
+        for mode in sorted(modes):
             self.mode_box.addItem(MODE_NAMES[mode], mode)
-        self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(old)))
+        self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(self.requested_mode or old)))
         self.mode_box.blockSignals(False)
         self.update_channels()
 

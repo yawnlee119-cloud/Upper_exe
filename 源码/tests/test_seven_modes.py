@@ -10,7 +10,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sensor_waveform_viewer import QtWidgets, multi_encode, MultiFrameParser
-from utc_delivery import DeliveryWindow, SERIAL_BAUD
+from utc_delivery import DeliveryWindow, LEGACY_VIEW, SERIAL_BAUD
 from mode_view import HEADER, RAW_MODES, decode_measurement
 
 UTC = 1_795_000_000_000
@@ -59,6 +59,92 @@ class SevenModes(unittest.TestCase):
         self.w.port_combo.addItem("mock","mock")
         self.w.toggle_connection(True)
         self.assertEqual(calls, [("mock", 2_000_000)])
+
+    def select_view(self, mode):
+        box = self.w.submode_box
+        index = 0 if mode is None else box.findData(mode)
+        self.assertGreaterEqual(index, 0)
+        box.setCurrentIndex(index)
+
+    def old_single(self, node=0x9301, seq=1):
+        self.w.on_bytes(multi_encode(0x93, node, flags=9,
+            payload=struct.pack("<BHHIH", 1, seq, 1234, 15000, 2048)))
+
+    def test_submode_options_before_data_and_per_category_selection(self):
+        w = self.w
+        for button, modes in ((w.ac_mode, [1, 2]), (w.dc_mode, [3, 4, 5]), (w.mag_mode, [6, 7])):
+            button.click()
+            self.assertEqual([w.submode_box.itemData(i) for i in range(w.submode_box.count())],
+                             [None, *modes, LEGACY_VIEW])
+            for mode in modes:
+                self.select_view(mode)
+                self.assertIs(w.content_stack.currentWidget(), w.mode_panel)
+                self.assertEqual(w.mode_panel.mode_box.currentData(), mode)
+                self.assertEqual(w.mode_panel.selected_keys(), [])
+            self.assertFalse(w.profile_by_node)
+        w.ac_mode.click()
+        self.assertEqual(w.submode_box.currentData(), 2)
+        w.dc_mode.click()
+        self.assertEqual(w.submode_box.currentData(), 5)
+
+    def test_manual_old_single_ignores_four_channel_switch_and_resumes_auto(self):
+        w = self.w
+        w.dc_mode.click()
+        self.select_view(LEGACY_VIEW)
+        for channel in range(4):
+            w.on_bytes(wire(5, channel=channel))
+        self.old_single()
+        self.assertEqual(w.content_stack.currentIndex(), 1)
+        self.assertEqual(len(w.multi_nodes[0x9301].rows), 1)
+        self.assertEqual(w.disconnect_nodes.currentData(), 0x9301)
+        self.assertEqual(len(w.mode_panel.streams), 4)
+        self.select_view(4)
+        self.assertEqual(w.content_stack.currentIndex(), 1)
+        w.on_bytes(wire(4))
+        self.assertIs(w.content_stack.currentWidget(), w.mode_panel)
+        self.assertEqual(w.mode_panel.selected_keys(), [(0x1004, 4, 0)])
+        w.on_bytes(multi_encode(0xA1, 0x1004, payload=bytes(16)))
+        self.select_view(None)
+        self.assertIs(w.content_stack.currentWidget(), w.mode_panel)
+        self.assertEqual(w.mode_panel.mode_box.currentData(), 5)
+        self.assertEqual(len(w.mode_panel.selected_keys()), 4)
+        w.on_bytes(multi_encode(0xA1, 0x1005, payload=bytes(16)))
+        self.old_single(seq=2)
+        self.assertEqual(w.content_stack.currentIndex(), 1)
+        self.assertIn("旧单路", w.submode_box.currentText())
+        self.assertEqual(len(w.multi_nodes[0x9301].rows), 2)
+
+    def test_manual_single_mode_stays_empty_until_matching_node_arrives(self):
+        w = self.w
+        w.dc_mode.click()
+        self.select_view(3)
+        w.on_serial_state(True, "模拟")
+        w.on_bytes(wire(5))
+        w.on_bytes(wire(2))
+        self.assertEqual(w.submode_box.currentData(), 3)
+        self.assertEqual(w.mode_panel.selected_keys(), [])
+        self.assertFalse(w.single_set_button.isEnabled())
+        w.on_bytes(wire(3))
+        self.assertEqual(w.mode_panel.selected_keys(), [(0x1003, 3, 0)])
+        self.assertEqual(w.disconnect_nodes.currentData(), 0x1003)
+        w.on_serial_state(False, "断开")
+        w.on_serial_state(True, "重连")
+        self.assertEqual(w.submode_box.currentData(), 3)
+        self.assertEqual(w.mode_panel.selected_keys(), [])
+
+    def test_magnetic_manual_and_automatic_select_the_correct_waveform_page(self):
+        from test_magnetic_profile import packet
+        w = self.w
+        w.mag_mode.click()
+        self.select_view(7)
+        w.on_bytes(packet())
+        self.assertIs(w.content_stack.currentWidget(), w.mode_panel)
+        self.assertEqual(w.mode_panel.mode_box.currentData(), 7)
+        self.assertGreater(w.magnetic_panel.received_samples, 0)
+        self.select_view(6)
+        self.assertIs(w.content_stack.currentWidget(), w.magnetic_panel)
+        self.select_view(None)
+        self.assertIs(w.content_stack.currentWidget(), w.magnetic_panel)
 
     def test_all_modes_category_selection_and_csv(self):
         self.w.dc_mode.click()

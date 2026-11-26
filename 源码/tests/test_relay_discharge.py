@@ -114,7 +114,7 @@ class RelayDischargeTests(unittest.TestCase):
         self.assertFalse(self.window.multi_relay_button.isEnabled())
         self.state(0, scan_id=request.scan_id, seq=101)
         self.assertEqual(node.relay_level, 0)
-        self.assertIn("PD7 低电平", self.window.multi_relay_status.text())
+        self.assertIn("放电输出 低电平", self.window.multi_relay_status.text())
         self.assertTrue(self.window.multi_relay_button.isEnabled())
 
     def test_real_state_before_ack_and_late_ack_do_not_regress_status(self):
@@ -151,11 +151,11 @@ class RelayDischargeTests(unittest.TestCase):
         self.assertEqual(node.relay_level, 0)
         self.assertEqual(node.relay_pending_seq, request.seq)
         self.assertFalse(self.window.multi_relay_button.isEnabled())
-        self.assertIn("PD7 低电平", self.window.multi_relay_status.text())
-        self.assertNotIn("PD7 高电平", self.window.multi_relay_status.text())
+        self.assertIn("放电输出 低电平", self.window.multi_relay_status.text())
+        self.assertNotIn("放电输出 高电平", self.window.multi_relay_status.text())
         self.reply(request)
         self.state(1, scan_id=request.scan_id, seq=102)
-        self.assertIn("PD7 高电平", self.window.multi_relay_status.text())
+        self.assertIn("放电输出 高电平", self.window.multi_relay_status.text())
 
     def test_selected_node_changes_do_not_retarget_replies_or_commands(self):
         first = self.link(0x1234)
@@ -180,7 +180,7 @@ class RelayDischargeTests(unittest.TestCase):
         self.assertFalse(self.window.multi_relay_button.isEnabled())
         self.select(first.node_id)
         self.assertTrue(self.window.multi_relay_button.isEnabled())
-        self.assertIn("PD7 低电平", self.window.multi_relay_status.text())
+        self.assertIn("放电输出 低电平", self.window.multi_relay_status.text())
 
     def test_wrong_ack_sequence_scan_or_node_and_malformed_packets_are_ignored(self):
         node = self.link()
