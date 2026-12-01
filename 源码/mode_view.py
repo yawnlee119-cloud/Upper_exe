@@ -158,6 +158,9 @@ class ModePanel(QtWidgets.QWidget):
         self.plot.addLegend(offset=(12, 12))
         self.plot.setDownsampling(auto=True, mode="peak")
         self.analysis = PlotTools(self.plot, self, pause=self.pause)
+        self.mask_button = QtWidgets.QPushButton("屏蔽选中通道")
+        self.analysis.layout().insertWidget(self.analysis.layout().indexOf(self.analysis.track) + 1,
+                                            self.mask_button)
         layout.addWidget(self.analysis)
         layout.addWidget(self.plot, 1)
         self.category = "交流"
@@ -166,9 +169,11 @@ class ModePanel(QtWidgets.QWidget):
         self.mode_windows = {}
         self.reset()
         self.mode_box.currentIndexChanged.connect(self.update_channels)
-        self.channel_box.currentIndexChanged.connect(self.invalidate)
+        self.channel_box.currentIndexChanged.connect(self.channel_changed)
+        self.analysis.track.currentIndexChanged.connect(self.update_mask_button)
+        self.mask_button.clicked.connect(self.toggle_channel_mask)
         self.duration.valueChanged.connect(self.remember_window)
-        self.pause.toggled.connect(self.invalidate)
+        self.pause.toggled.connect(self.on_pause)
         self.clear.clicked.connect(self.clear_display)
         self.export.clicked.connect(self.export_csv)
         self.timer = QtCore.QTimer(self)
@@ -193,6 +198,8 @@ class ModePanel(QtWidgets.QWidget):
         self.invalidate()
 
     def reset(self):
+        self.masked_keys = set()
+        self.frozen_view = None
         self.analysis.reset()
         for curve in self.curves.values():
             self.plot.removeItem(curve)
@@ -241,13 +248,51 @@ class ModePanel(QtWidgets.QWidget):
         selected = self.channel_box.currentData()
         self.channel_box.blockSignals(True)
         self.channel_box.clear()
-        self.channel_box.addItem("全部节点与通道", None)
-        for key in sorted(self.streams):
-            if key[1] == self.mode_box.currentData():
-                self.channel_box.addItem(self.name(key), key)
+        mode = self.mode_box.currentData()
+        hidden = sum(key[1] == mode for key in self.masked_keys)
+        self.channel_box.addItem(f"全部节点与通道（已屏蔽 {hidden}）" if hidden else "全部节点与通道", None)
+        for key in sorted(self.masked_keys.union(self.streams)):
+            if key[1] == mode:
+                suffix = "（已屏蔽）" if key in self.masked_keys else ""
+                self.channel_box.addItem(self.name(key) + suffix, key)
         self.channel_box.setCurrentIndex(max(0, self.channel_box.findData(selected)))
         self.channel_box.blockSignals(False)
+        self.channel_changed()
+
+    def mask_target(self):
+        key = self.channel_box.currentData() or self.analysis.track.currentData()
+        if key and key[1] in MULTI_ADC and key[1] == self.mode_box.currentData() and (
+                key in self.streams or key in self.masked_keys):
+            return key
+        return None
+
+    def update_mask_button(self, *_):
+        key = self.mask_target()
+        self.mask_button.setVisible(self.mode_box.currentData() in MULTI_ADC)
+        self.mask_button.setEnabled(key is not None)
+        action = "取消屏蔽" if key in self.masked_keys else "屏蔽选中通道"
+        self.mask_button.setText(action)
+        self.mask_button.setToolTip(f"{self.name(key)} · {action}（实时波形与 CSV）" if key else
+                                    "在通道列表中选择要屏蔽或恢复的节点与 ADC")
+
+    def toggle_channel_mask(self):
+        key = self.mask_target()
+        if key is None:
+            return
+        if key in self.masked_keys:
+            self.masked_keys.remove(key)
+        else:
+            self.masked_keys.add(key)
+        # Return to the overlay so the remaining channels and the next CSV agree.
+        self.channel_box.setCurrentIndex(0)
+        self.update_channels()
+        self.refresh()
+
+    def channel_changed(self, *_):
+        self.update_mask_button()
         self.invalidate()
+        if self.pause.isChecked() and self.mode_box.currentData() in MULTI_ADC:
+            self.refresh(filter_frozen=True)
 
     @staticmethod
     def name(key):
@@ -301,46 +346,81 @@ class ModePanel(QtWidgets.QWidget):
         self.invalidate()
         return True
 
-    def selected_keys(self):
+    def scoped_keys(self):
         mode, track = self.mode_box.currentData(), self.channel_box.currentData()
         return [k for k in self.streams if k[1] == mode and (track is None or track == k)]
+
+    def selected_keys(self):
+        return [key for key in self.scoped_keys() if key not in self.masked_keys]
 
     def plot_time(self, m):
         return m.start + self.utc_offsets.get((m.node, m.epoch), 0.0)
 
-    def refresh(self):
-        if not self.dirty or self.pause.isChecked() or not self.isVisible():
+    def window_blocks(self, stream, left, right):
+        window = []
+        for item in reversed(stream):
+            start = self.plot_time(item)
+            if start > right:
+                continue
+            if start + item.duration < left:
+                if item.mode not in RAW_MODES and window:
+                    window.append((start, item))
+                break
+            window.append((start, item))
+        return window
+
+    def on_pause(self, checked):
+        self.frozen_view = None
+        mode = self.mode_box.currentData()
+        if checked and mode in MULTI_ADC:
+            # Retain just this viewport, including channels that may be restored
+            # while live buffers advance. Store their original plotted times too.
+            left, right = self.plot.viewRange()[0]
+            blocks = {k: self.window_blocks(stream, left, right)
+                      for k, stream in self.streams.items() if k[1] == mode}
+            self.frozen_view = mode, left, right, blocks
+        self.invalidate()
+
+    def refresh(self, *, filter_frozen=False):
+        if not self.dirty or not self.isVisible():
+            return
+        frozen = self.frozen_view if self.pause.isChecked() else None
+        if self.pause.isChecked() and not filter_frozen:
             return
         self.dirty = False
         keys = self.selected_keys()
+        if self.pause.isChecked():
+            if frozen and frozen[0] == self.mode_box.currentData():
+                keys = [k for k in keys if frozen[3].get(k)]
+            else:
+                keys = []
         for k in list(self.curves):
             if k not in keys:
                 self.plot.removeItem(self.curves.pop(k))
         if not keys:
             self.clock.clear()
             self.analysis.set_traces({})
+            self.update_mask_button()
             return
         mode = keys[0][1]
         raw = mode in RAW_MODES
         self.plot.setLabel("left", "ADC 码" if raw else "锁相幅值 (ADC count RMS)")
-        latest = max((self.streams[k][-1] for k in keys), key=self.plot_time)
-        end = self.plot_time(latest) + ((len(latest.values)-1)/latest.rate if raw else 0)
-        left = end - self.duration.value()
+        if frozen:
+            _, left, end, blocks = frozen
+            _, latest = max((blocks[k][0] for k in keys), key=lambda entry: entry[0])
+        else:
+            latest = max((self.streams[k][-1] for k in keys), key=self.plot_time)
+            end = self.plot_time(latest) + ((len(latest.values)-1)/latest.rate if raw else 0)
+            left = end - self.duration.value()
+        color_index = {k: i for i, k in enumerate(k for k in self.streams if k[1] == mode)}
         for k in keys:
             if k not in self.curves:
-                color = MULTI_NODE_COLORS[len(self.curves) % len(MULTI_NODE_COLORS)]
+                color = MULTI_NODE_COLORS[color_index[k] % len(MULTI_NODE_COLORS)]
                 self.curves[k] = self.plot.plot(pen=pg.mkPen(color, width=1.4), name=self.name(k),
                                                 symbol=None if raw else "o", symbolSize=4, symbolBrush=color)
-            window = []
-            for item in reversed(self.streams[k]):
-                if self.plot_time(item) + item.duration < left:
-                    if not raw and window:
-                        window.append(item)
-                    break
-                window.append(item)
+            window = blocks[k] if frozen else self.window_blocks(self.streams[k], left, end)
             xs, ys, prev = [], [], None
-            for item in reversed(window):
-                x = self.plot_time(item)
+            for x, item in reversed(window):
                 if prev:
                     dt = item.start - prev.start
                     if raw:
@@ -358,15 +438,19 @@ class ModePanel(QtWidgets.QWidget):
                 prev = item
             self.curves[k].setData(np.concatenate(xs) if xs else [], np.concatenate(ys) if ys else [],
                                    connect="finite")
-        self.plot.setXRange(left, max(end, left+.001), padding=0)
+        if not frozen:
+            self.plot.setXRange(left, max(end, left+.001), padding=0)
         self.analysis.set_traces({k:(self.name(k), self.curves[k]) for k in keys}, self.channel_box.currentData())
+        self.update_mask_button()
         rate = f" · {latest.rate} Hz" if latest.rate else ""
         self.clock.setText(f"{self.name(latest.key)}{rate} · {latest.stamp.state_text}")
 
     def clear_display(self):
-        for key in self.selected_keys():
+        for key in self.scoped_keys():
             del self.streams[key]
             self.latest.pop(key, None)
+            if self.frozen_view:
+                self.frozen_view[3].pop(key, None)
         self.populate_modes()
 
     def write_csv(self, path):

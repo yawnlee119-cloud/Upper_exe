@@ -112,6 +112,15 @@ class FourNodeGroups(unittest.TestCase):
             self.assertEqual(len(rows), 1600)
             self.assertEqual(sum(bool(row["sampled_at_utc_us"]) for row in rows), 1120)
             self.assertEqual({row["adc_channel"] for row in rows}, {"0", "1", "2", "3"})
+            target = (NODES[0], 5, 2)
+            box = panel.channel_box
+            box.setCurrentIndex(next(i for i in range(box.count()) if box.itemData(i) == target))
+            panel.mask_button.click()
+            panel.write_csv(path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                filtered = list(csv.DictReader(handle))
+            self.assertEqual(filtered, [r for r in rows if (r["node_id"], r["adc_channel"]) != ("0xBB01", "2")])
+            self.assertEqual((len(panel.curves), len(filtered)), (15, 1500))
 
     def test_reconnect_allows_new_index_origin(self):
         self.w.on_bytes(group(index=9))

@@ -66,6 +66,81 @@ class SevenModes(unittest.TestCase):
         self.assertGreaterEqual(index, 0)
         box.setCurrentIndex(index)
 
+    def test_multi_adc_mask_filters_existing_and_incoming_values_by_node(self):
+        p = self.w.mode_panel
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wave.csv"
+            for mode, category in ((2, self.w.ac_mode), (5, self.w.dc_mode)):
+                category.click()
+                self.select_view(mode)
+                for node in (11, 12):
+                    for ch in range(4):
+                        self.w.on_bytes(wire(mode, node=node, channel=ch, timed=False))
+                p.refresh()
+                target = (11, mode, 1)
+                i = next(i for i in range(p.analysis.track.count()) if p.analysis.track.itemData(i) == target)
+                p.analysis.track.setCurrentIndex(i)
+                self.assertTrue(p.mask_button.isVisible())
+                p.mask_button.click()
+                self.w.on_bytes(wire(mode, node=11, channel=1, first=2, mono=1010, timed=False))
+                p.refresh()
+                self.assertNotIn(target, p.curves)
+                self.assertNotIn(target, p.analysis.traces)
+                self.assertIn((12, mode, 1), p.curves)
+                self.assertEqual(len(p.curves), 7)
+                p.write_csv(path)
+                with path.open(encoding="utf-8-sig", newline="") as f:
+                    rows = list(csv.DictReader(f))
+                self.assertEqual({(int(r["node_id"], 16), int(r["mode_id"]), int(r["adc_channel"]))
+                                  for r in rows}, set(p.curves))
+                self.assertEqual(len(rows), 7 * (2 if mode == 2 else 1))
+                i = next(i for i in range(p.channel_box.count()) if p.channel_box.itemData(i) == target)
+                p.channel_box.setCurrentIndex(i)
+                self.assertIn("已屏蔽", p.channel_box.currentText())
+                self.assertEqual(p.selected_keys(), [])
+                self.assertEqual(p.mask_button.text(), "取消屏蔽")
+                p.mask_button.click()
+                self.assertEqual(len(p.curves), 8)
+                p.write_csv(path)
+                with path.open(encoding="utf-8-sig", newline="") as f:
+                    rows = list(csv.DictReader(f))
+                restored = [r for r in rows if int(r["node_id"],16) == 11 and r["adc_channel"] == "1"]
+                self.assertEqual(len(restored), 4 if mode == 2 else 2)
+                for node in (11, 12):
+                    self.w.on_bytes(multi_encode(0xA1, node, payload=bytes(16)))
+
+    def test_mask_while_paused_restore_all_hidden_and_reset(self):
+        p = self.w.mode_panel
+        self.w.dc_mode.click()
+        self.select_view(5)
+        for ch in range(4):
+            self.w.on_bytes(wire(5, node=11, channel=ch, timed=False))
+        p.refresh()
+        p.pause.setChecked(True)
+        self.w.on_bytes(wire(5, node=11, channel=0, first=1, mono=1100,
+                             values=[555555], timed=False))
+        for _ in range(4):
+            self.assertTrue(p.mask_button.isEnabled())
+            p.mask_button.click()
+        self.assertFalse(p.selected_keys())
+        self.assertFalse(p.curves)
+        self.assertFalse(p.analysis.traces)
+        self.assertFalse(p.mask_button.isEnabled())
+        p.channel_box.setCurrentIndex(1)
+        p.mask_button.click()
+        key = (11, 5, 0)
+        self.assertEqual(p.curves[key].yData.tolist(), [1234.56])
+        p.pause.setChecked(False)
+        p.refresh()
+        self.assertEqual(p.curves[key].yData.tolist(), [1234.56, 5555.55])
+        self.w.ac_mode.click()
+        self.select_view(1)
+        self.assertFalse(p.mask_button.isVisible())
+        self.w.dc_mode.click()
+        self.assertEqual(p.selected_keys(), [key])
+        p.reset()
+        self.assertFalse(p.masked_keys)
+
     def old_single(self, node=0x9301, seq=1):
         self.w.on_bytes(multi_encode(0x93, node, flags=9,
             payload=struct.pack("<BHHIH", 1, seq, 1234, 15000, 2048)))

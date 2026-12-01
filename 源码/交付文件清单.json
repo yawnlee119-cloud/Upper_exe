@@ -12,16 +12,16 @@
     "sha256": "c45f59c8f0520c507f96fef4067851d6a2e53f184d695c7831a6807c045fc237"
   },
   "mode_view.py": {
-    "bytes": 18293,
-    "sha256": "ef2ec3dffd8372512bf37208312ee0355f2e43b09791a0e6d9fe97a2023b7b10"
+    "bytes": 22192,
+    "sha256": "2299efd074d988c26e2a19b9ba0e0ade0adde256d5256afba1b861a9f3b7091b"
   },
   "plot_tools.py": {
     "bytes": 7307,
     "sha256": "5cac1f638ea58c7466b8b1a0923d8455b4b238fc3c6d8f645845a5d2f1801837"
   },
   "README.md": {
-    "bytes": 6460,
-    "sha256": "2d7cd5ab7f91d46c860b7dca5f7bfd4e281b7b7d2e2f9036759a7392fd77c328"
+    "bytes": 6811,
+    "sha256": "47c9509c14d701c7c3e4aba0db177eed87d60178717091b8a522791208dbfadc"
   },
   "requirements.txt": {
     "bytes": 54,
@@ -104,8 +104,8 @@
     "sha256": "75e14f01ef7d9c17d05feb04be8773d4a61f4eb144d8b3737fe8b38fbfd0e912"
   },
   "tests/test_mode05_groups.py": {
-    "bytes": 6067,
-    "sha256": "35b43fad7a1f8e1569ab2f0582114061bbe066b2bf75d1ababa74ee45418596e"
+    "bytes": 6629,
+    "sha256": "4ac7a780f52a39f010465662e822fcd831a6a9a0c7b4e14f5600da7409ba92ea"
   },
   "tests/test_plot_tools.py": {
     "bytes": 4558,
@@ -116,8 +116,8 @@
     "sha256": "c5a2592a3eb3323dab6ba3f31d8e3a036b172e380e81ff13415c633477db9b05"
   },
   "tests/test_seven_modes.py": {
-    "bytes": 10866,
-    "sha256": "9730ff1ede56009ff1e53ebc69cd30a857055223aea19c18f7cdd26cf394de4f"
+    "bytes": 14620,
+    "sha256": "649f1ab6f78743aa72f0d59cf2dbfdbd586ca625ed09fa7e8794b10f8fa30c80"
   },
   "tests/test_utc_delivery.py": {
     "bytes": 8668,
@@ -153,7 +153,7 @@
   },
   "utc_delivery.py": {
     "bytes": 65931,
-    "sha256": "301ecf6afb03dcc4f0471b7317d099c16e0940788585594345d1e940cd42957a"
+    "sha256": "10d43a585738af4d21148c1d479f0a18746fcc6ea23355c1e7ed204459f3b9e7"
   },
   "使用与接线指南.md": {
     "bytes": 8173,
@@ -169,7 +169,7 @@
   },
   "构建与回放.md": {
     "bytes": 12762,
-    "sha256": "04c8eccc74479f91006306519bc015c1e44cbd650b9a536036b67b5120cdf414"
+    "sha256": "ee795281e29ce75a9fa3dc13f0e1c3dba9b2928220386adbe1b3ad55562237d5"
   },
   "验证/EXE重复退出验证.json": {
     "bytes": 305,
@@ -180,7 +180,7 @@
     "sha256": "198d05c236a78f02e29ec15c10d591dd56d54340b5af37f84dfed812098d3a6c"
   },
   "../传感器波形查看器_UTC交付版.exe": {
-    "bytes": 54109892,
-    "sha256": "4af0a37155acacab83593abf61e07308108cbb350b7a05da013bd8cff870673f"
+    "bytes": 54116693,
+    "sha256": "b05c837fe19fb8efbf3b85949500793b76e3d0cb49409d5624a068a124882c30"
   }
 }

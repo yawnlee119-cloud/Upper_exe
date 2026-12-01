@@ -23,7 +23,7 @@ from sensor_waveform_viewer import (
 )
 
 APP_NAME = "传感器波形查看器 · UTC交付版"
-APP_VERSION = "2026.11.26.6"
+APP_VERSION = "2026.11.29.1"
 SERIAL_BAUD = 2_000_000
 LEGACY_VIEW = "legacy"
 SUBMODE_NAMES = {
