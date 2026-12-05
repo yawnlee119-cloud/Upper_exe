@@ -88,25 +88,25 @@ def show_acquisition_help(parent):
     dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
     layout = QtWidgets.QVBoxLayout(dialog)
     content = QtWidgets.QLabel(
-        "<p><b>采集板怎么测</b><br>"
-        "TMR 传感器把被测电流产生的磁场转换成模拟电压。采集板以 102.4 kS/s 采样，"
-        "每组覆盖 80 ms，共 8192 个 ADC 采样点。</p>"
-        "<p><b>上位机怎么显示</b><br>"
-        "采集板经蓝牙把每组的 640 个预览点发给接收器，再经 USB 串口送到电脑。"
-        "收齐一组后绘制 256 点。交流有效值使用采集板基于 8192 点计算的统计量，"
-        "再按节点和档位的标定关系换算成电流。</p>"
-        "<p><b>怎么记录和导出</b><br>"
-        "连接接收器后，选择「磁场 → TMR 电流」。一对一在顶部选择要看的节点，"
-        "一对多可同时查看两块板。"
-        "「采集一组」把当前收到的完整波形加入「采集记录与频谱」，"
-        "勾选「周期记录」会自动保存后续完整组。"
-        "用「导出本组 CSV」保存当前波形，或在一对多用「导出记录 CSV」保存记录。</p>")
+        "<p><b>信号采集</b><br>"
+        "TMR 传感器检测被测电流产生的磁场，其差分输出经 AD8422 放大后由 STM32 ADC 采样。"
+        "ADC 采用 4 倍过采样，输出采样率为 102.4 kS/s。每个采样窗长度为 80 ms，包含 8192 点。</p>"
+        "<p><b>数据传输与处理</b><br>"
+        "采集板将每个采样窗降采样为 640 个预览点，经蓝牙分 8 帧发送至接收器，再由 USB 串口转发至上位机。"
+        "上位机在收齐分片后绘制 256 点波形。交流有效值由原始采样点的均值和均方值计算，"
+        "并按对应节点及 SENS 档位的标定关系换算为电流。</p>"
+        "<p><b>数据记录与导出</b><br>"
+        "在「磁场 → TMR 电流」中选择采集模式。"
+        "「采集一组」记录当前显示的完整采样组，一对多模式按节点分别记录。"
+        "启用「周期记录」可随预览更新记录后续完整组。"
+        "在「采集记录与频谱」查看记录，使用「导出本组 CSV」或「导出记录 CSV」保存数据。</p>")
     content.setTextFormat(QtCore.Qt.RichText)
     content.setWordWrap(True)
     content.setMinimumWidth(500)
     content.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
     layout.addWidget(content)
     buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+    buttons.button(QtWidgets.QDialogButtonBox.Close).setText("关闭")
     buttons.rejected.connect(dialog.close)
     layout.addWidget(buttons)
     dialog.open()
