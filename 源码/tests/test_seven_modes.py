@@ -6,12 +6,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sensor_waveform_viewer import QtWidgets, multi_encode, MultiFrameParser
 from utc_delivery import DeliveryWindow, LEGACY_VIEW, SERIAL_BAUD
 from mode_view import HEADER, RAW_MODES, decode_measurement
+from tmr_current_view import TMR_CURRENT_VIEW
+from tmr_wireless import CAPTURE, COMMAND, META, REPLY, SET_MODE, STATUS, WAVE
 
 UTC = 1_795_000_000_000
 
@@ -59,6 +62,193 @@ class SevenModes(unittest.TestCase):
         self.w.port_combo.addItem("mock","mock")
         self.w.toggle_connection(True)
         self.assertEqual(calls, [("mock", 2_000_000)])
+
+    def test_send_tmr_ble_mode_from_command_bar_and_lockin_node_menu(self):
+        window = self.w
+        window.mag_mode.setChecked(True)
+        self.select_view(TMR_CURRENT_VIEW)
+        window.on_serial_state(True, "mock receiver")
+        sent = []
+        window.request_write.connect(sent.append)
+        window.on_bytes(multi_encode(0x96, 0xDC80, payload=bytes([1, 2, 2, 1]) + struct.pack("<I", 8000)))
+        node = window.ensure_multi_node(0xDC80)
+        node.online = True
+        window.update_disconnect_controls()
+        self.assertTrue(window.tmr_workspace_mode.isVisible())
+        self.assertTrue(window.tmr_current_panel.serial_commands.send("SET BLE 07"))
+        frame = MultiFrameParser().feed(sent[-1])[0]
+        self.assertEqual((frame.node_id, frame.kind, frame.payload), (0xDC80, COMMAND, bytes([SET_MODE, 7])))
+        window.on_bytes(multi_encode(REPLY, 0xDC80, scan_id=frame.scan_id, seq=0,
+                                     payload=struct.pack("<BBH", SET_MODE, 0, 7)))
+        self.assertEqual(window.tmr_mode_pending, {})
+        self.assertIn("受理模式 07", window.statusBar().currentMessage())
+
+        self.select_view(7)
+        window.on_bytes(wire(7, node=0xDC80))
+        window.on_bytes(wire(7, node=0xE9F9))
+        window.disconnect_nodes.setCurrentIndex(window.disconnect_nodes.findData(0xE9F9))
+        self.assertTrue(window.tmr_mode_button.isEnabled())
+        window.tmr_mode_button.menu().actions()[0].trigger()
+        frame = MultiFrameParser().feed(sent[-1])[0]
+        self.assertEqual((frame.node_id, frame.kind, frame.payload), (0xE9F9, COMMAND, bytes([SET_MODE, 6])))
+        window.ac_mode.click()
+        self.assertFalse(window.tmr_mode_button.isVisible())
+        self.assertFalse(window.send_tmr_mode(7))
+
+    def test_tmr_workspace_plots_and_records_each_mode7_node(self):
+        window = self.w
+        window.mag_mode.setChecked(True)
+        self.select_view(TMR_CURRENT_VIEW)
+        window.on_serial_state(True, "mock receiver")
+        view = window.tmr_multi_view
+        for node in (0xDC80, 0xE9F9):
+            window.on_bytes(wire(7, node=node))
+        self.assertIs(window.content_stack.currentWidget(), view)
+        _, nodes = window.online_tmr_nodes()
+        self.assertEqual(nodes, [0xDC80, 0xE9F9])
+        view.update_nodes(nodes)
+        view.periodic.setChecked(True)
+        for index, node in enumerate(nodes):
+            link = view.links[node]
+            link.supported = True
+            link.send(bytes([CAPTURE, 255]), 100.0)
+            code = (1200, 1600)[index]
+            header = META.pack(UTC, 100, 1, 7, 100, 1, 32, 4, 8192 * 8192,
+                               (8192**2 + code**2) * 8192)
+            payload = header + struct.pack("<80H", *([32768 + code, 32768 - code] * 40))
+            for fragment in range(8):
+                view.accept(MultiFrameParser().feed(multi_encode(
+                    WAVE, node, scan_id=link.pending.ident, seq=fragment, payload=payload))[0], 100.0)
+        self.assertEqual([len(curve.yData) for _, curve in view.plots], [256, 256])
+        self.assertEqual([record.source for record in view.history], ["0xDC80", "0xE9F9"])
+        self.assertAlmostEqual(view.latest[0xDC80].reading.rms_ma,
+                               3.344325193112923 * (1200 * 3000 / 16380) - 0.8281115076791841)
+        self.assertAlmostEqual(view.latest[0xE9F9].reading.rms_ma,
+                               3.452620342341631 * (1600 * 3000 / 16380) - 1.2352550671158327)
+        self.assertIn("TMR2103", view.plots[0][0].text())
+        self.assertIn("TMR2103", view.plots[1][0].text())
+        self.assertEqual(view.links[0xDC80].fixed, 32)
+        self.assertIsNone(view.links[0xDC80].auto_target)
+        self.assertEqual(view.links[0xE9F9].fixed, 32)
+        self.assertIsNone(view.links[0xE9F9].auto_target)
+        view.table.selectRow(1)
+        self.assertEqual(len(view.bars.opts["height"]), 20)
+
+        sent = []
+        window.request_write.connect(sent.append)
+        window.disconnect_nodes.setCurrentIndex(window.disconnect_nodes.findData(0xDC80))
+        window.tmr_workspace_mode.setCurrentIndex(0)
+        window.request_tmr_workspace(0)
+        single = window.tmr_current_panel
+        self.assertIs(window.content_stack.currentWidget(), single)
+        self.assertIs(single.wireless, view.links[0xDC80])
+        self.assertEqual(single.reading.rms_ma, view.latest[0xDC80].reading.rms_ma)
+        self.assertIn("0xDC80", single.title.full_text)
+        self.assertFalse(single.gain.isEnabled())
+        self.assertEqual(single.gain.currentData(), 32)
+        self.assertTrue(single.send_wireless_entry(["SET", "SENS", "0512"]))
+        self.assertEqual(single.wireless.fixed, 32)
+        window.disconnect_nodes.setCurrentIndex(window.disconnect_nodes.findData(0xE9F9))
+        self.assertEqual(single.reading.rms_ma, view.latest[0xE9F9].reading.rms_ma)
+        self.assertIn("0xE9F9", single.title.full_text)
+        self.assertEqual(single.range_state.text(), "TMR2103 · SENS 0032 · 固定")
+        self.assertFalse(single.gain.isEnabled())
+        self.assertEqual(single.gain.currentData(), 32)
+        self.assertTrue(single.send_wireless_entry(["STATUS"]))
+        self.assertTrue(view.links[0xE9F9].query_status)
+        self.assertFalse(view.links[0xDC80].query_status)
+
+        window.tmr_workspace_mode.setCurrentIndex(1)
+        window.request_tmr_workspace(1)
+        self.assertEqual([len(curve.yData) for _, curve in view.plots], [256, 256])
+        self.assertEqual(sent, [])
+
+        window.tmr_workspace_mode.setCurrentIndex(0)
+        window.request_tmr_workspace(0)
+        window.disconnect_nodes.setCurrentIndex(window.disconnect_nodes.findData(0xDC80))
+        window.multi_nodes[0xDC80].online = False
+        window.update_disconnect_controls()
+        self.assertIsNone(single.reading)
+        self.assertIn("0xDC80", single.title.full_text)
+        self.assertEqual(single.link_state.text(), "节点离线")
+        self.assertFalse(single.send_wireless_entry(["STATUS"]))
+
+    def test_tmr_multi_recovers_after_a_node_times_out_during_status(self):
+        view = self.w.tmr_multi_view
+        self.w.content_stack.setCurrentWidget(view)
+        dc80, e9f9 = 0xDC80, 0xE9F9
+        view.update_nodes([dc80, e9f9])
+        missing, live = view.links[dc80], view.links[e9f9]
+        parser = MultiFrameParser()
+        meta = META.pack(UTC, 100, 1, 7, 100, 1, 32, 4, 8192 * 8192, (8192**2 + 100**2) * 8192)
+        pieces = meta + struct.pack("<80H", *([32868, 32668] * 40))
+
+        def receive(kind, link, now, seq, payload):
+            frame = multi_encode(kind, link.node, scan_id=link.pending.ident, seq=seq, payload=payload)
+            view.accept(parser.feed(frame)[0], now)
+
+        view.tick(100.0)
+        self.assertEqual(missing.pending.payload, bytes([STATUS]))
+        self.assertEqual(live.pending.payload, bytes([STATUS]))
+        receive(REPLY, live, 100.1, 0, struct.pack("<BBH", STATUS, 0, 32))
+        view.tick(100.1)
+        self.assertEqual(live.pending.payload, bytes([CAPTURE, 255]))
+        for seq in range(8):
+            receive(WAVE, live, 100.3, seq, pieces)
+        self.assertEqual(len(view.plots[1][1].yData), 256)
+        self.assertIsNone(missing.supported)
+
+        view.tick(missing.pending.deadline + 0.01)
+        view.tick(missing.pending.deadline + 0.01)
+        self.assertIsNone(missing.supported)
+        self.assertIn("自动重试", view.plots[0][0].text())
+
+        now = missing.next_capture + 0.01
+        view.tick(now)
+        self.assertEqual(missing.pending.payload, bytes([STATUS]))
+        receive(REPLY, missing, now, 0, struct.pack("<BBH", STATUS, 0, 32))
+        view.tick(now)
+        for seq in range(8):
+            receive(WAVE, missing, now + 0.7, seq, pieces)
+        self.assertEqual(len(view.plots[0][1].yData), 256)
+        self.assertEqual(set(view.latest), {dc80, e9f9})
+
+    def test_tmr_workspace_migrates_legacy_modes_once(self):
+        window = self.w
+        window.mag_mode.setChecked(True)
+        self.select_view(TMR_CURRENT_VIEW)
+        window.on_serial_state(True, "mock receiver")
+        window.tmr_workspace_mode.setCurrentIndex(1)
+        window.request_tmr_workspace(1)
+        now = window.tmr_switch_deadline - 50.0
+        with patch.object(window, "send_tmr_mode", return_value=True) as send, \
+                patch.object(window, "release_node", return_value=True) as release:
+            window.advance_tmr_workspace(now, 0xDC80, [])
+            send.assert_called_once_with(7, 0xDC80)
+            deadline = window.tmr_switch_deadline
+            window.content_stack.setCurrentWidget(window.magnetic_panel)
+            window.update_tmr_wireless()
+            window.update_page()
+            self.assertEqual(window.tmr_switch_deadline, deadline)
+            self.assertIs(window.content_stack.currentWidget(), window.tmr_multi_view)
+            window.advance_tmr_workspace(now, None, [0xDC80])
+            release.assert_not_called()
+            window.advance_tmr_workspace(now + 1.3, None, [0xDC80])
+            release.assert_called_once_with(0xDC80)
+            window.advance_tmr_workspace(now + 2.0, 0xE9F9, [])
+            send.assert_called_with(7, 0xE9F9)
+            window.advance_tmr_workspace(now + 3.0, None, [0xE9F9])
+            release.assert_called_once_with(0xDC80)
+            window.advance_tmr_workspace(now + 4.0, None, [0xDC80, 0xE9F9])
+            self.assertEqual(window.tmr_switch_deadline, 0.0)
+
+            window.tmr_workspace_mode.setCurrentIndex(0)
+            window.request_tmr_workspace(0)
+            window.advance_tmr_workspace(now + 5.0, None, [0xDC80, 0xE9F9])
+            self.assertEqual([call.args for call in send.call_args_list],
+                             [(7, 0xDC80), (7, 0xE9F9)])
+            self.assertIs(window.content_stack.currentWidget(), window.tmr_current_panel)
+            self.assertEqual(window.tmr_switch_deadline, 0.0)
 
     def select_view(self, mode):
         box = self.w.submode_box
@@ -149,18 +339,23 @@ class SevenModes(unittest.TestCase):
         w = self.w
         for button, modes in ((w.ac_mode, [1, 2]), (w.dc_mode, [3, 4, 5]), (w.mag_mode, [6, 7])):
             button.click()
+            extra = [TMR_CURRENT_VIEW] if button is w.mag_mode else []
             self.assertEqual([w.submode_box.itemData(i) for i in range(w.submode_box.count())],
-                             [None, *modes, LEGACY_VIEW])
+                             [None, *modes, LEGACY_VIEW, *extra])
             for mode in modes:
                 self.select_view(mode)
                 self.assertIs(w.content_stack.currentWidget(), w.mode_panel)
                 self.assertEqual(w.mode_panel.mode_box.currentData(), mode)
                 self.assertEqual(w.mode_panel.selected_keys(), [])
             self.assertFalse(w.profile_by_node)
+        self.select_view(TMR_CURRENT_VIEW)
+        self.assertIs(w.content_stack.currentWidget(), w.tmr_current_panel)
         w.ac_mode.click()
         self.assertEqual(w.submode_box.currentData(), 2)
         w.dc_mode.click()
         self.assertEqual(w.submode_box.currentData(), 5)
+        w.mag_mode.click()
+        self.assertEqual(w.submode_box.currentData(), TMR_CURRENT_VIEW)
 
     def test_manual_old_single_ignores_four_channel_switch_and_resumes_auto(self):
         w = self.w
