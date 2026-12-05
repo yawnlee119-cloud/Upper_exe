@@ -10,7 +10,8 @@ import numpy as np
 from sensor_waveform_viewer import QtCore, QtWidgets, TimeAxisItem, pg
 from tmr_current import (FRAME_SECONDS, fixed_calibration_sens, harmonic_rms, measure_snapshot,
                          supports_current_sens)
-from tmr_current_view import CURRENT_AXIS, CompactText, RecordedWindow, format_utc
+from tmr_current_view import (CURRENT_AXIS, CompactText, RecordedWindow,
+                              acquisition_help_button, format_utc)
 from tmr_wireless import POT, RELEASE, TmrWirelessLink
 
 
@@ -44,6 +45,7 @@ class TmrMultiView(QtWidgets.QWidget):
         self.periodic = QtWidgets.QCheckBox("周期记录")
         self.export = QtWidgets.QPushButton("导出记录 CSV")
         self.export.clicked.connect(self.export_records)
+        tools.addWidget(acquisition_help_button(self))
         tools.addWidget(self.capture)
         tools.addWidget(self.periodic)
         tools.addWidget(self.export)

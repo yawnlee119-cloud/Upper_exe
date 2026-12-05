@@ -82,6 +82,42 @@ def format_utc(utc_us):
     return ""
 
 
+def show_acquisition_help(parent):
+    dialog = QtWidgets.QDialog(parent)
+    dialog.setWindowTitle("TMR 电流采集说明")
+    dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    content = QtWidgets.QLabel(
+        "<p><b>采集板怎么测</b><br>"
+        "TMR 传感器把被测电流产生的磁场转换成模拟电压。采集板以 102.4 kS/s 采样，"
+        "每组覆盖 80 ms，共 8192 个 ADC 采样点。</p>"
+        "<p><b>上位机怎么显示</b><br>"
+        "采集板经蓝牙把每组的 640 个预览点发给接收器，再经 USB 串口送到电脑。"
+        "收齐一组后绘制 256 点。交流有效值使用采集板基于 8192 点计算的统计量，"
+        "再按节点和档位的标定关系换算成电流。</p>"
+        "<p><b>怎么记录和导出</b><br>"
+        "连接接收器后，选择「磁场 → TMR 电流」。一对一在顶部选择要看的节点，"
+        "一对多可同时查看两块板。"
+        "「采集一组」把当前收到的完整波形加入「采集记录与频谱」，"
+        "勾选「周期记录」会自动保存后续完整组。"
+        "用「导出本组 CSV」保存当前波形，或在一对多用「导出记录 CSV」保存记录。</p>")
+    content.setTextFormat(QtCore.Qt.RichText)
+    content.setWordWrap(True)
+    content.setMinimumWidth(500)
+    content.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+    layout.addWidget(content)
+    buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+    buttons.rejected.connect(dialog.close)
+    layout.addWidget(buttons)
+    dialog.open()
+
+
+def acquisition_help_button(parent):
+    button = QtWidgets.QPushButton("采集说明", parent)
+    button.clicked.connect(lambda: show_acquisition_help(parent))
+    return button
+
+
 class TmrCurrentPanel(QtWidgets.QWidget):
     def __init__(self, magnetic_panel, receiver_port, wireless_write, parent=None, *, wireless_mode):
         super().__init__(parent)
@@ -148,6 +184,7 @@ class TmrCurrentPanel(QtWidgets.QWidget):
         self.return_live.hide()
         self.export = QtWidgets.QPushButton("导出本组 CSV")
         self.export.clicked.connect(self.choose_export)
+        actions.addWidget(acquisition_help_button(self))
         for widget in (self.capture, self.periodic, self.open_record, self.return_live, self.export):
             actions.addWidget(widget)
 
