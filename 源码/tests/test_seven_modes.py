@@ -60,11 +60,67 @@ class SevenModes(unittest.TestCase):
         self.w.toggle_connection(True)
         self.assertEqual(calls, [("mock", 2_000_000)])
 
+    def test_air_status_session_and_expiry(self):
+        from air_status import WIRE, TIMEOUT
+        a = self.w.air_status
+        def report(mqtt, gnss, rx, frames, discarded):
+            payload = WIRE.pack(1,mqtt,gnss,1,6,5,2000000,rx,frames,discarded,17,4)
+            return multi_encode(0xA4,0,scan_id=0,payload=payload)
+        self.w.on_serial_state(True,"test")
+        self.w.on_bytes(multi_encode(0xA3,0,scan_id=0,payload=bytes([0,0x18,0,0,0,34,0,0,0])))
+        a.refresh()
+        self.assertIn("仅见授时报文",a.text())
+        self.w.on_bytes(report(1,0,3015,0,3015))
+        self.assertIn("无有效帧",a.text())
+        self.assertEqual(a.fields["MQTT 连接"].text(),"已连接")
+        self.w.on_bytes(report(1,2,4000,15,3015))
+        self.assertIn("已连接",a.text())
+        self.assertEqual(a.fields["GNSS 授时"].text(),"保持")
+        self.assertEqual(a.fields["MQTT 已确认"].text(),"4 批")
+        self.assertFalse(self.w.multi_nodes)
+        a.received -= TIMEOUT
+        a.refresh()
+        self.assertIn("状态超时",a.text())
+        self.assertEqual(a.fields["MQTT 连接"].text(),"—")
+        self.w.on_serial_state(False,"")
+        self.assertIn("串口未连接",a.text())
+        self.w.import_log_text('{"raw_hex":"'+report(1,1,100,1,0).hex()+'"}')
+        self.assertIn("日志回放",a.text())
+        self.assertIsNone(a.snapshot)
+
     def select_view(self, mode):
         box = self.w.submode_box
         index = 0 if mode is None else box.findData(mode)
         self.assertGreaterEqual(index, 0)
         box.setCurrentIndex(index)
+
+    def test_data_note_follows_visible_format(self):
+        w = self.w
+        self.assertTrue(w.data_note.isHidden())
+        for button, mode, description in (
+                (w.ac_mode, 1, "逐点"), (w.ac_mode, 2, "每帧一路"),
+                (w.dc_mode, 3, "逐点"), (w.dc_mode, 4, "按节点"),
+                (w.dc_mode, 5, "分通道"), (w.mag_mode, 6, "组间空档"),
+                (w.mag_mode, 7, "参考频率")):
+            button.click()
+            self.select_view(mode)
+            self.assertTrue(w.data_note.isVisible())
+            self.assertIn(description, w.data_note.text())
+            self.assertFalse(w.data_note.wordWrap())
+        self.select_view(LEGACY_VIEW)
+        self.assertIn("8 kHz", w.data_note.text())
+        w.dc_mode.click()
+        self.select_view(None)
+        w.on_bytes(multi_encode(0x93, 0x1234, payload=b'\x01' + struct.pack('<HHHH', 1, 10, 20, 30)))
+        self.assertIn("16 位值直接使用", w.data_note.text())
+        self.select_view(4)  # The mode 04 selector also accepts legacy single-channel boards.
+        self.assertIn("16 位值直接使用", w.data_note.text())
+        w.multi_plot_tabs.setCurrentIndex(1)
+        self.assertIn("横轴为 DAC 码", w.data_note.text())
+        self.select_view(None)
+        w.multi_plot_tabs.setCurrentIndex(0)
+        w.on_bytes(wire(5, node=0x4567))
+        self.assertIn("分通道", w.data_note.text())
 
     def test_multi_adc_mask_filters_existing_and_incoming_values_by_node(self):
         p = self.w.mode_panel
@@ -147,7 +203,7 @@ class SevenModes(unittest.TestCase):
 
     def test_submode_options_before_data_and_per_category_selection(self):
         w = self.w
-        for button, modes in ((w.ac_mode, [1, 2]), (w.dc_mode, [3, 4, 5]), (w.mag_mode, [6, 7])):
+        for button, modes in ((w.ac_mode, [1, 2, 9]), (w.dc_mode, [3, 4, 5]), (w.mag_mode, [6, 7])):
             button.click()
             self.assertEqual([w.submode_box.itemData(i) for i in range(w.submode_box.count())],
                              [None, *modes, LEGACY_VIEW])
@@ -158,7 +214,7 @@ class SevenModes(unittest.TestCase):
                 self.assertEqual(w.mode_panel.selected_keys(), [])
             self.assertFalse(w.profile_by_node)
         w.ac_mode.click()
-        self.assertEqual(w.submode_box.currentData(), 2)
+        self.assertEqual(w.submode_box.currentData(), 9)
         w.dc_mode.click()
         self.assertEqual(w.submode_box.currentData(), 5)
 

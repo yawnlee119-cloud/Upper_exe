@@ -12,16 +12,16 @@
     "sha256": "c45f59c8f0520c507f96fef4067851d6a2e53f184d695c7831a6807c045fc237"
   },
   "mode_view.py": {
-    "bytes": 22192,
-    "sha256": "2299efd074d988c26e2a19b9ba0e0ade0adde256d5256afba1b861a9f3b7091b"
+    "bytes": 22561,
+    "sha256": "5c4b4c4d21763c77d8a7e23225a6aa3778a9259cc4d346d1d40e5fced19f4132"
   },
   "plot_tools.py": {
     "bytes": 7307,
     "sha256": "5cac1f638ea58c7466b8b1a0923d8455b4b238fc3c6d8f645845a5d2f1801837"
   },
   "README.md": {
-    "bytes": 6811,
-    "sha256": "47c9509c14d701c7c3e4aba0db177eed87d60178717091b8a522791208dbfadc"
+    "bytes": 7729,
+    "sha256": "982e184e89aa4456e47233bac5f99c267a579c5db73c4b118b4eaff812c008e2"
   },
   "requirements.txt": {
     "bytes": 54,
@@ -116,8 +116,8 @@
     "sha256": "c5a2592a3eb3323dab6ba3f31d8e3a036b172e380e81ff13415c633477db9b05"
   },
   "tests/test_seven_modes.py": {
-    "bytes": 14620,
-    "sha256": "649f1ab6f78743aa72f0d59cf2dbfdbd586ca625ed09fa7e8794b10f8fa30c80"
+    "bytes": 17439,
+    "sha256": "e20d80ef1f71588540ced2bf1180acb7f073b0280567b77a6d9a76473c0e21d1"
   },
   "tests/test_utc_delivery.py": {
     "bytes": 8668,
@@ -152,12 +152,12 @@
     "sha256": "52f8317e649648ff830d1d2de3d3ed28ce1ea81ba8a4753800c12b3646672dd1"
   },
   "utc_delivery.py": {
-    "bytes": 65931,
-    "sha256": "10d43a585738af4d21148c1d479f0a18746fcc6ea23355c1e7ed204459f3b9e7"
+    "bytes": 67166,
+    "sha256": "3913a969c6e90f65713b5ac930eb52c59fa8d6dcd26e05d1a55923e6f88450da"
   },
   "使用与接线指南.md": {
-    "bytes": 8173,
-    "sha256": "a0841b9fd5bedbab40057a1a0fd9303b23b71ca332354058d556cb3f3974e78a"
+    "bytes": 8142,
+    "sha256": "ce6074c89df2e2c0719603089371d3150b33dd61267b6f03c4551e5cb4860890"
   },
   "原版文件基线.json": {
     "bytes": 2823,
@@ -168,8 +168,8 @@
     "sha256": "e2a60c0b1f35dbfcaea2a585a6ede2376145acf6ae67d52de5588e7060ad6edb"
   },
   "构建与回放.md": {
-    "bytes": 12762,
-    "sha256": "ee795281e29ce75a9fa3dc13f0e1c3dba9b2928220386adbe1b3ad55562237d5"
+    "bytes": 13477,
+    "sha256": "ced96a22acac003f5419c768b3cbe8ce3403fbd9acb17c93f3f15863245b8fa5"
   },
   "验证/EXE重复退出验证.json": {
     "bytes": 305,
@@ -180,7 +180,15 @@
     "sha256": "198d05c236a78f02e29ec15c10d591dd56d54340b5af37f84dfed812098d3a6c"
   },
   "../传感器波形查看器_UTC交付版.exe": {
-    "bytes": 54116693,
-    "sha256": "b05c837fe19fb8efbf3b85949500793b76e3d0cb49409d5624a068a124882c30"
+    "bytes": 54121194,
+    "sha256": "4ae2eee8781f331c376e0dabc8d58a7d98ae87537960d6de44d99929be0fdf5a"
+  },
+  "air_status.py": {
+    "bytes": 4402,
+    "sha256": "e7aab79be3e2688662687ef2a23106abbaee402014aece892e79574941349439"
+  },
+  "../串口上位机CSV数据格式说明.docx": {
+    "bytes": 47145,
+    "sha256": "b43abd7a74dea3238d3ddeb5f205bb7be1a94893ffd3d646e46ce9e92f009445"
   }
 }

@@ -9,10 +9,10 @@ from time_windows import TimeWindowSelector
 from sensor_waveform_viewer import QtCore, QtWidgets, SampleTime, TimeAxisItem, pg, MULTI_NODE_COLORS
 
 RAW, LOCKIN, LOCKIN_GROUP = 0x98, 0x99, 0x9A
-MODE_CATEGORY = {1: "交流", 2: "交流", 3: "直流", 4: "直流", 5: "直流", 6: "磁场", 7: "磁场"}
+MODE_CATEGORY = {1: "交流", 2: "交流", 3: "直流", 4: "直流", 5: "直流", 6: "磁场", 7: "磁场", 9: "交流"}
 MODE_NAMES = {1: "原始波形", 2: "多通道原始波形", 3: "原始波形", 4: "锁相幅值",
-              5: "多通道锁相幅值", 6: "原始波形", 7: "多节点锁相幅值"}
-RAW_MODES = {1, 2, 3, 6}
+              5: "多通道锁相幅值", 6: "原始波形", 7: "多节点锁相幅值", 9: "单路一对多波形（自动量程）"}
+RAW_MODES = {1, 2, 3, 6, 9}
 MULTI_ADC = {2, 5}
 LOCKIN_MAX_NODE_SLOTS = 8
 LOCKIN_SLOT_S = 0.5
@@ -32,6 +32,8 @@ def decode_info(payload):
         raise ValueError("设备信息长度错误")
     version, sensor, protocol, encoding, rate, mode, channels = struct.unpack_from("<BBBBIBB", payload)
     validate_mode(mode, channels)
+    if mode == 9 and (rate != 8000 or len(payload) != 10):
+        raise ValueError("交流自动量程设备信息无效")
     if (version != 2 or protocol != 2 or rate == 0 or
             sensor != (2 if mode in (6, 7) else 1) or encoding != (1 if mode in RAW_MODES else 2)):
         raise ValueError("设备信息与模式不符")
@@ -78,6 +80,8 @@ def decode_measurements(frame):
         raise ValueError("测量帧头无效")
     utc, mono, block, sync, uncertainty, state, mode, channel, channels, n, rate, first = HEADER.unpack_from(p)
     validate_mode(mode, channels)
+    if mode == 9 and (rate != 8000 or frame.flags != 0x10):
+        raise ValueError("交流自动量程波形参数无效")
     if not rate or channel >= channels or state > 2 or (state == 0) != (utc == 0):
         raise ValueError("采样或时间字段无效")
     if frame.kind == RAW and frame.flags in (0x10, 0x30) and mode in RAW_MODES and 1 <= n <= 96:
@@ -404,7 +408,8 @@ class ModePanel(QtWidgets.QWidget):
             return
         mode = keys[0][1]
         raw = mode in RAW_MODES
-        self.plot.setLabel("left", "ADC 码" if raw else "锁相幅值 (ADC count RMS)")
+        unit = "折算波形码" if mode == 9 else ("ADC 码" if raw else "锁相幅值 (ADC count RMS)")
+        self.plot.setLabel("left", unit)
         if frozen:
             _, left, end, blocks = frozen
             _, latest = max((blocks[k][0] for k in keys), key=lambda entry: entry[0])

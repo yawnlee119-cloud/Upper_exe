@@ -7,6 +7,7 @@ import sys
 import struct
 import time
 from time_windows import configure_window_combo
+from air_status import AirStatusButton
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,13 +24,30 @@ from sensor_waveform_viewer import (
 )
 
 APP_NAME = "传感器波形查看器 · UTC交付版"
-APP_VERSION = "2026.11.29.1"
+APP_VERSION = "2026.12.08.2"
 SERIAL_BAUD = 2_000_000
 LEGACY_VIEW = "legacy"
 SUBMODE_NAMES = {
     1: "单路原始波形", 2: "多路 ADC 原始波形", 3: "单路原始波形",
     4: "单路一对多 · 锁相幅值", 5: "多路 ADC 锁相幅值",
     6: "一对一 · 原始波形", 7: "一对多 · 锁相幅值",
+    9: "单路一对多波形（自动量程）",
+}
+SINGLE_ADC_NOTE = "16 位无符号 ADC 码，按采样率逐点绘制。"
+DATA_NOTES = {
+    9: "各节点一路 8 kHz 波形。16 位折算码减 32768 得居中值。",
+    1: SINGLE_ADC_NOTE,
+    2: "每帧一路 16 位无符号 ADC 码，按采样率分别绘制各通道波形。",
+    3: SINGLE_ADC_NOTE,
+    4: "32 位无符号锁相值除以 100，按节点绘制有效值（ADC count RMS）。",
+    5: "每通道一个 32 位无符号锁相值，除以 100 后分通道绘制有效值（ADC count RMS）。",
+    6: "16 位无符号磁场采样码，按采样率逐点绘制，分组采集保留组间空档。",
+    7: "32 位无符号锁相值除以 100，分节点显示参考频率处的有效值（ADC count RMS）。",
+}
+LEGACY_NOTES = {
+    "交流": "取每条记录的 16 位 ADC 码，按节点和接收时间绘制。",
+    "直流": "按节点绘制锁相有效值（ADC count RMS），16 位值直接使用，32 位值除以 100。",
+    "磁场": "16 位无符号采样码按 8 kHz 绘制，减 32768 得居中值。",
 }
 TIME_COLUMNS = [
     "sampled_at_utc_ms", "sampled_at_utc", "sample_mono_ms", "sample_block_seq",
@@ -181,6 +199,8 @@ class DeliveryWindow(MainWindow):
         self.multi_relay_status.setWordWrap(False)
         toolbar.addWidget(self.multi_relay_status)
         toolbar.addStretch(1)
+        self.air_status = AirStatusButton(self)
+        toolbar.addWidget(self.air_status)
         self.import_button = QtWidgets.QPushButton("Air 调试日志")
         self.import_button.clicked.connect(self.choose_log)
         self.debug_log_button.setText("蓝牙调试日志")
@@ -232,6 +252,10 @@ class DeliveryWindow(MainWindow):
         node_bar.addWidget(self.single_dac_bar)
         node_bar.addStretch(1)
         root.insertLayout(1, node_bar)
+        self.data_note = QtWidgets.QLabel()
+        self.data_note.setAccessibleName("数据说明")
+        self.data_note.hide()
+        root.insertWidget(2, self.data_note)
         self.disconnect_button.clicked.connect(self.release_selected_node)
         self.disconnect_nodes.currentIndexChanged.connect(self.update_disconnect_controls)
         self.multi_relay_controls.hide()
@@ -262,6 +286,7 @@ class DeliveryWindow(MainWindow):
         self.magnetic_panel.export.clicked.connect(self.export_magnetic_csv)
         self.mode_panel = ModePanel()
         self.content_stack.addWidget(self.mode_panel)
+        self.multi_plot_tabs.currentChanged.connect(self.update_data_note)
         self.dac_scan = FourChannelScan(self)
         self.single_dac_value.valueChanged.connect(self.dac_scan.dac_value.setValue)
         self.dac_scan.dac_value.valueChanged.connect(self.single_dac_value.setValue)
@@ -479,8 +504,25 @@ class DeliveryWindow(MainWindow):
             self.content_stack.setCurrentWidget(self.magnetic_panel)
         else:
             self.content_stack.setCurrentIndex(1)
+        self.update_data_note()
         self.update_multi_relay_controls()
         self.update_disconnect_controls()
+
+    def update_data_note(self):
+        if not self.delivery_ready:
+            return
+        cat = self.current_category()
+        if self.content_stack.currentWidget() is self.mode_panel:
+            text = DATA_NOTES.get(self.mode_panel.mode_box.currentData(), "")
+        elif cat == "直流" and self.multi_plot_tabs.currentIndex() == 1:
+            text = "横轴为 DAC 码，纵轴为锁相有效值，16 位值直接使用，32 位值除以 100。"
+        elif self.manual_submodes.get(cat) or self.detected_submodes.get(cat):
+            text = LEGACY_NOTES[cat]
+        else:
+            text = ""
+        if text != self.data_note.text():
+            self.data_note.setText(text)
+            self.data_note.setVisible(bool(text))
 
     def change_submode(self, _index):
         cat = self.current_category()
@@ -607,6 +649,8 @@ class DeliveryWindow(MainWindow):
 
     def handle_profile_frame(self, frame):
         try:
+            if self.air_status.observe(frame):
+                return True
             if frame.kind == 0xa0 and frame.payload.startswith(b"MAG relay input_missing=") and self.serial_live:
                 self.preview_replay_node = frame.node_id
             if (frame.kind in (MULTI_EVT_ACK, MULTI_EVT_NACK) and frame.payload[:1] == bytes([0x1a])
@@ -979,6 +1023,7 @@ class DeliveryWindow(MainWindow):
         self.preview_replay_node = None
         self.serial_live = connected
         if self.delivery_ready:
+            self.air_status.begin("live" if connected else "disconnected")
             self.time_button.setChecked(False)
             self.time_button.setText("授时")
             self.time_button.setEnabled(connected)
@@ -1025,6 +1070,7 @@ class DeliveryWindow(MainWindow):
         self.update_disconnect_controls()
 
     def check_input_health(self):
+        self.air_status.refresh()
         if self.time_button.isChecked() and time.monotonic() - self.pc_time_feedback_at >= 4:
             self.pc_time_status.setText("未收到授时确认")
         self.refresh_time_labels()
@@ -1103,6 +1149,7 @@ class DeliveryWindow(MainWindow):
             return None
         self.clear_multi_data(reset_nodes=True)
         self.log_source = source
+        self.air_status.begin("replay")
         self.multi_mode.setChecked(True)
         self.multi_hold_data.setChecked(True)
         self.mode_panel.hold.setChecked(True)
