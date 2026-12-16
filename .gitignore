@@ -5,3 +5,4 @@ build/
 Build_*/
 dist/
 *.user
+/采集历史/

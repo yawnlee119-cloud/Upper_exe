@@ -5,14 +5,15 @@ from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
+from magnetic_view import MAGNETIC_CALIBRATIONS
 from time_windows import TimeWindowSelector
 from sensor_waveform_viewer import QtCore, QtWidgets, SampleTime, TimeAxisItem, pg, MULTI_NODE_COLORS
 
 RAW, LOCKIN, LOCKIN_GROUP = 0x98, 0x99, 0x9A
-MODE_CATEGORY = {1: "交流", 2: "交流", 3: "直流", 4: "直流", 5: "直流", 6: "磁场", 7: "磁场"}
+MODE_CATEGORY = {1: "交流", 2: "交流", 3: "直流", 4: "直流", 5: "直流", 6: "磁场", 7: "磁场", 9: "交流"}
 MODE_NAMES = {1: "原始波形", 2: "多通道原始波形", 3: "原始波形", 4: "锁相幅值",
-              5: "多通道锁相幅值", 6: "原始波形", 7: "多节点锁相幅值"}
-RAW_MODES = {1, 2, 3, 6}
+              5: "多通道锁相幅值", 6: "原始波形", 7: "多节点锁相幅值", 9: "单路一对多波形（自动量程）"}
+RAW_MODES = {1, 2, 3, 6, 9}
 MULTI_ADC = {2, 5}
 LOCKIN_MAX_NODE_SLOTS = 8
 LOCKIN_SLOT_S = 0.5
@@ -32,6 +33,8 @@ def decode_info(payload):
         raise ValueError("设备信息长度错误")
     version, sensor, protocol, encoding, rate, mode, channels = struct.unpack_from("<BBBBIBB", payload)
     validate_mode(mode, channels)
+    if mode == 9 and (rate != 8000 or len(payload) != 10):
+        raise ValueError("交流自动量程设备信息无效")
     if (version != 2 or protocol != 2 or rate == 0 or
             sensor != (2 if mode in (6, 7) else 1) or encoding != (1 if mode in RAW_MODES else 2)):
         raise ValueError("设备信息与模式不符")
@@ -78,6 +81,8 @@ def decode_measurements(frame):
         raise ValueError("测量帧头无效")
     utc, mono, block, sync, uncertainty, state, mode, channel, channels, n, rate, first = HEADER.unpack_from(p)
     validate_mode(mode, channels)
+    if mode == 9 and (rate != 8000 or frame.flags != 0x10):
+        raise ValueError("交流自动量程波形参数无效")
     if not rate or channel >= channels or state > 2 or (state == 0) != (utc == 0):
         raise ValueError("采样或时间字段无效")
     if frame.kind == RAW and frame.flags in (0x10, 0x30) and mode in RAW_MODES and 1 <= n <= 96:
@@ -124,6 +129,16 @@ def legacy_lockin_blocks(node, rows):
     for channel, (seq, dac, centi, adc) in enumerate(rows):
         yield Measurement(node, 5, channel, 4, 0, seq, SampleTime(0, 0, 0, 0, 0, 0),
                           np.asarray([centi], dtype="<u4"), False, legacy_adc=adc, legacy_dac=dac)
+
+
+def magnetic_values_gauss(measurement):
+    calibration = MAGNETIC_CALIBRATIONS.get(measurement.node)
+    if calibration is not None:
+        if measurement.mode == 6:
+            return calibration.adc4_to_gauss(measurement.values)
+        if measurement.mode == 7:
+            return calibration.lockin_to_gauss(measurement.values)
+    return None
 
 
 from plot_tools import PlotTools
@@ -404,7 +419,21 @@ class ModePanel(QtWidgets.QWidget):
             return
         mode = keys[0][1]
         raw = mode in RAW_MODES
-        self.plot.setLabel("left", "ADC 码" if raw else "锁相幅值 (ADC count RMS)")
+        magnetic = mode in (6, 7)
+        calibrated_count = sum(k[0] in MAGNETIC_CALIBRATIONS for k in keys) if magnetic else 0
+        calibrated = calibrated_count == len(keys)
+        axis = self.plot.getAxis("left")
+        if mode == 9:
+            title, unit = "折算波形码", ""
+        elif calibrated:
+            title, unit = ("磁感应强度", "G") if raw else ("锁相磁场幅值", "G RMS")
+        else:
+            title, unit = ("ADC 码" if raw else "锁相幅值 (ADC count RMS)"), ""
+        if (axis.labelText, axis.labelUnits) != (title, unit):
+            axis.enableAutoSIPrefix(not calibrated)
+            axis.setLabel(title, units=unit)
+            self.analysis.clear_cursor()
+        self.analysis.magnetic_waveform = calibrated and raw
         if frozen:
             _, left, end, blocks = frozen
             _, latest = max((blocks[k][0] for k in keys), key=lambda entry: entry[0])
@@ -434,7 +463,11 @@ class ModePanel(QtWidgets.QWidget):
                 if prev and (item.epoch != prev.epoch or gap):
                     xs.append(np.array([x])); ys.append(np.array([np.nan]))
                 xs.append(x + np.arange(len(item.values)) / item.rate if raw else np.array([x]))
-                ys.append(item.values if raw else item.values.astype(float) / 100)
+                if calibrated:
+                    values = magnetic_values_gauss(item)
+                else:
+                    values = item.values if raw else item.values.astype(float) / 100
+                ys.append(values)
                 prev = item
             self.curves[k].setData(np.concatenate(xs) if xs else [], np.concatenate(ys) if ys else [],
                                    connect="finite")
@@ -443,7 +476,10 @@ class ModePanel(QtWidgets.QWidget):
         self.analysis.set_traces({k:(self.name(k), self.curves[k]) for k in keys}, self.channel_box.currentData())
         self.update_mask_button()
         rate = f" · {latest.rate} Hz" if latest.rate else ""
-        self.clock.setText(f"{self.name(latest.key)}{rate} · {latest.stamp.state_text}")
+        note = ""
+        if 0 < calibrated_count < len(keys):
+            note = " · 混合节点，单选已标定节点可查看 G"
+        self.clock.setText(f"{self.name(latest.key)}{rate} · {latest.stamp.state_text}{note}")
 
     def clear_display(self):
         for key in self.scoped_keys():
@@ -454,24 +490,33 @@ class ModePanel(QtWidgets.QWidget):
         self.populate_modes()
 
     def write_csv(self, path):
+        mode = self.mode_box.currentData()
+        magnetic_column = {6: "magnetic_field_g", 7: "magnetic_lockin_rms_g"}.get(mode)
         with open(path, "w", newline="", encoding="utf-8-sig") as handle:
             w = csv.writer(handle)
-            w.writerow(["node_id","mode_id","adc_channel","channel_count","session","adc_rate_hz",
+            header = ["node_id","mode_id","adc_channel","channel_count","session","adc_rate_hz",
                         "sample_index","sampled_at_utc_us","sample_mono_us","sample_block_seq",
-                        "time_sync_id","sample_time_state","sample_time_uncertainty_ms","adc_raw","lockin_centi","lockin","dac"])
+                        "time_sync_id","sample_time_state","sample_time_uncertainty_ms","adc_raw","lockin_centi","lockin","dac"]
+            if magnetic_column is not None:
+                header.append(magnetic_column)
+            w.writerow(header)
             for key in self.selected_keys():
                 for m in self.streams[key]:
+                    gauss = magnetic_values_gauss(m) if magnetic_column is not None else None
+                    raw = m.mode in RAW_MODES
+                    legacy = m.legacy_adc is not None
                     for j,value in enumerate(m.values):
                         us = j * 1000000 // m.rate if m.rate else 0
                         value = int(value)
-                        raw = m.mode in RAW_MODES
-                        legacy = m.legacy_adc is not None
-                        w.writerow([f"0x{m.node:04X}", m.mode, m.channel, m.channels, m.epoch, m.rate or "",
+                        row = [f"0x{m.node:04X}", m.mode, m.channel, m.channels, m.epoch, m.rate or "",
                                     (m.first+j) & 0xffffffff, m.stamp.utc_ms*1000+us if m.stamp.valid else "",
                                     "" if legacy else m.stamp.mono_ms*1000+us, "" if legacy else m.stamp.block_seq,
                                     "" if legacy else m.stamp.sync_id, "" if legacy else m.stamp.state,
                                     "" if legacy else m.stamp.uncertainty_ms, value if raw else m.legacy_adc,
-                                    "" if raw else value, "" if raw else f"{value/100:.2f}", m.legacy_dac])
+                                    "" if raw else value, "" if raw else f"{value/100:.2f}", m.legacy_dac]
+                        if magnetic_column is not None:
+                            row.append("" if gauss is None else f"{gauss[j]:.10g}")
+                        w.writerow(row)
 
     def export_csv(self):
         if not self.selected_keys():

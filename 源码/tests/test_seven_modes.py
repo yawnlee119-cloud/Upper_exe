@@ -14,7 +14,8 @@ from sensor_waveform_viewer import QtWidgets, multi_encode, MultiFrameParser
 from utc_delivery import DeliveryWindow, LEGACY_VIEW, SERIAL_BAUD
 from mode_view import HEADER, RAW_MODES, decode_measurement
 from tmr_current_view import TMR_CURRENT_VIEW
-from tmr_wireless import CAPTURE, COMMAND, META, REPLY, SET_MODE, STATUS, WAVE
+from tmr_wireless import (CAPTURE, COMMAND, META, RAW_CAPTURE, RAW_PARTS, RAW_POINTS,
+                          RAW_WAVE, REPLY, SET_MODE, STATUS, WAVE)
 
 UTC = 1_795_000_000_000
 
@@ -50,7 +51,7 @@ class SevenModes(unittest.TestCase):
 
     def test_ui_and_baud(self):
         controls = {b.text() for b in self.w.findChildren(QtWidgets.QAbstractButton) if b.isVisible()}
-        self.assertTrue({"直流", "交流", "磁场", "Air 调试日志", "蓝牙调试日志"} <= controls)
+        self.assertTrue({"直流", "交流", "磁场", "电流", "Air 调试日志", "蓝牙调试日志"} <= controls)
         self.assertFalse({"粘贴日志", "接线说明", "导出扫描 UTC", "自动检测波特率"} & controls)
         self.assertFalse(self.w.baud_combo.isVisible())
         self.assertTrue(self.w.port_combo.isVisible())
@@ -83,6 +84,7 @@ class SevenModes(unittest.TestCase):
         self.assertEqual(window.tmr_mode_pending, {})
         self.assertIn("受理模式 07", window.statusBar().currentMessage())
 
+        window.mag_mode.click()
         self.select_view(7)
         window.on_bytes(wire(7, node=0xDC80))
         window.on_bytes(wire(7, node=0xE9F9))
@@ -96,6 +98,10 @@ class SevenModes(unittest.TestCase):
         self.assertFalse(window.send_tmr_mode(7))
 
     def test_tmr_workspace_plots_and_records_each_mode7_node(self):
+        mode = self.w.tmr_current_panel.acquisition.mode
+        mode.setCurrentIndex(mode.findData("fast"))  # legacy preview fixture
+        multi = self.w.tmr_multi_view.acquisition.mode
+        multi.setCurrentIndex(multi.findData("fast"))
         window = self.w
         window.mag_mode.setChecked(True)
         self.select_view(TMR_CURRENT_VIEW)
@@ -111,16 +117,29 @@ class SevenModes(unittest.TestCase):
         for index, node in enumerate(nodes):
             link = view.links[node]
             link.supported = True
-            link.send(bytes([CAPTURE, 255]), 100.0)
             code = (1200, 1600)[index]
             header = META.pack(UTC, 100, 1, 7, 100, 1, 32, 4, 8192 * 8192,
                                (8192**2 + code**2) * 8192)
-            payload = header + struct.pack("<80H", *([32768 + code, 32768 - code] * 40))
-            for fragment in range(8):
+            if index == 0:
+                link.send(bytes([RAW_CAPTURE, 0, link.raw_chunk_size]), 100.0)
+                samples = [8192 + code, 8192 - code] * 4096
+                parts = [header]
+                for i in range(0, len(samples), RAW_POINTS):
+                    values = samples[i:i + RAW_POINTS]
+                    parts.append(struct.pack(f"<{len(values)}H", *values))
+                kind = RAW_WAVE
+            else:
+                link.send(bytes([CAPTURE, 255]), 100.0)
+                parts = [header + struct.pack("<80H", *([32768 + code, 32768 - code] * 40))] * 8
+                kind = WAVE
+            for fragment, payload in enumerate(parts):
                 view.accept(MultiFrameParser().feed(multi_encode(
-                    WAVE, node, scan_id=link.pending.ident, seq=fragment, payload=payload))[0], 100.0)
-        self.assertEqual([len(curve.yData) for _, curve in view.plots], [256, 256])
-        self.assertEqual([record.source for record in view.history], ["0xDC80", "0xE9F9"])
+                    kind, node, scan_id=link.pending.ident, seq=fragment, payload=payload))[0],
+                    100.0 + fragment * 0.1)
+        self.assertEqual([len(curve.yData) for _, curve in view.plots], [8192, 640])
+        self.assertEqual([record.source for record in view.history], ["0xDC80"])
+        self.assertNotIn("0xE9F9 · 已保存", view.record_status.full_text)
+        self.assertIsNone(view.links[0xE9F9].raw_supported)
         self.assertAlmostEqual(view.latest[0xDC80].reading.rms_ma,
                                3.344325193112923 * (1200 * 3000 / 16380) - 0.8281115076791841)
         self.assertAlmostEqual(view.latest[0xE9F9].reading.rms_ma,
@@ -131,7 +150,7 @@ class SevenModes(unittest.TestCase):
         self.assertIsNone(view.links[0xDC80].auto_target)
         self.assertEqual(view.links[0xE9F9].fixed, 32)
         self.assertIsNone(view.links[0xE9F9].auto_target)
-        view.table.selectRow(1)
+        view.table.selectRow(0)
         self.assertEqual(len(view.bars.opts["height"]), 20)
 
         sent = []
@@ -146,7 +165,6 @@ class SevenModes(unittest.TestCase):
         self.assertIn("0xDC80", single.title.full_text)
         self.assertFalse(single.gain.isEnabled())
         self.assertEqual(single.gain.currentData(), 32)
-        self.assertTrue(single.send_wireless_entry(["SET", "SENS", "0512"]))
         self.assertEqual(single.wireless.fixed, 32)
         window.disconnect_nodes.setCurrentIndex(window.disconnect_nodes.findData(0xE9F9))
         self.assertEqual(single.reading.rms_ma, view.latest[0xE9F9].reading.rms_ma)
@@ -160,7 +178,7 @@ class SevenModes(unittest.TestCase):
 
         window.tmr_workspace_mode.setCurrentIndex(1)
         window.request_tmr_workspace(1)
-        self.assertEqual([len(curve.yData) for _, curve in view.plots], [256, 256])
+        self.assertEqual([len(curve.yData) for _, curve in view.plots], [8192, 640])
         self.assertEqual(sent, [])
 
         window.tmr_workspace_mode.setCurrentIndex(0)
@@ -179,6 +197,8 @@ class SevenModes(unittest.TestCase):
         dc80, e9f9 = 0xDC80, 0xE9F9
         view.update_nodes([dc80, e9f9])
         missing, live = view.links[dc80], view.links[e9f9]
+        view.acquisition.mode.setCurrentIndex(view.acquisition.mode.findData("fast"))
+        missing.raw_supported = live.raw_supported = False  # Both fixtures send legacy previews.
         parser = MultiFrameParser()
         meta = META.pack(UTC, 100, 1, 7, 100, 1, 32, 4, 8192 * 8192, (8192**2 + 100**2) * 8192)
         pieces = meta + struct.pack("<80H", *([32868, 32668] * 40))
@@ -195,7 +215,7 @@ class SevenModes(unittest.TestCase):
         self.assertEqual(live.pending.payload, bytes([CAPTURE, 255]))
         for seq in range(8):
             receive(WAVE, live, 100.3, seq, pieces)
-        self.assertEqual(len(view.plots[1][1].yData), 256)
+        self.assertEqual(len(view.plots[1][1].yData), 640)
         self.assertIsNone(missing.supported)
 
         view.tick(missing.pending.deadline + 0.01)
@@ -210,8 +230,38 @@ class SevenModes(unittest.TestCase):
         view.tick(now)
         for seq in range(8):
             receive(WAVE, missing, now + 0.7, seq, pieces)
-        self.assertEqual(len(view.plots[0][1].yData), 256)
+        self.assertEqual(len(view.plots[0][1].yData), 640)
         self.assertEqual(set(view.latest), {dc80, e9f9})
+
+    def test_tmr_multi_manual_capture_reports_each_missing_group_without_recording(self):
+        view = self.w.tmr_multi_view
+        self.w.content_stack.setCurrentWidget(view)
+        view.update_nodes([0xDC80, 0xDC7A])
+        for link in view.links.values():
+            link.supported = True
+            link.actual_sens = 512
+            link.fixed = 512
+        view.links[0xDC7A].raw_supported = False
+        view.redraw()
+        view.capture.click()
+        self.assertEqual(view.manual_nodes, {0xDC80})
+        self.assertIn("0xDC7A · 当前只有 640 点预览，本组未保存", view.record_status.full_text)
+
+        link = view.links[0xDC80]
+        view.tick(100.0)
+        request = link.pending
+        self.assertEqual(request.payload, bytes([RAW_CAPTURE, 0, link.raw_chunk_size]))
+        frame = multi_encode(RAW_WAVE, link.node, scan_id=request.ident, seq=1,
+                             payload=bytes(RAW_POINTS * 2))
+        view.accept(MultiFrameParser().feed(frame)[0], 100.1)
+        for _ in range(link.capture_retries + 1):
+            view.tick(request.deadline + 0.01)
+
+        self.assertEqual(view.history, [])
+        self.assertFalse(view.manual_nodes)
+        self.assertIn(f"0xDC80 · 原始波形接收超时（1/{RAW_PARTS} 片），本组未保存",
+                      view.record_status.full_text)
+        self.assertTrue(view.capture.isEnabled())
 
     def test_tmr_workspace_migrates_legacy_modes_once(self):
         window = self.w
@@ -234,11 +284,11 @@ class SevenModes(unittest.TestCase):
             window.advance_tmr_workspace(now, None, [0xDC80])
             release.assert_not_called()
             window.advance_tmr_workspace(now + 1.3, None, [0xDC80])
-            release.assert_called_once_with(0xDC80)
+            release.assert_not_called()
             window.advance_tmr_workspace(now + 2.0, 0xE9F9, [])
             send.assert_called_with(7, 0xE9F9)
             window.advance_tmr_workspace(now + 3.0, None, [0xE9F9])
-            release.assert_called_once_with(0xDC80)
+            release.assert_not_called()
             window.advance_tmr_workspace(now + 4.0, None, [0xDC80, 0xE9F9])
             self.assertEqual(window.tmr_switch_deadline, 0.0)
 
@@ -250,11 +300,70 @@ class SevenModes(unittest.TestCase):
             self.assertIs(window.content_stack.currentWidget(), window.tmr_current_panel)
             self.assertEqual(window.tmr_switch_deadline, 0.0)
 
+    def test_air_status_session_and_expiry(self):
+        from air_status import WIRE, TIMEOUT
+        a = self.w.air_status
+        def report(mqtt, gnss, rx, frames, discarded):
+            payload = WIRE.pack(1,mqtt,gnss,1,6,5,2000000,rx,frames,discarded,17,4)
+            return multi_encode(0xA4,0,scan_id=0,payload=payload)
+        self.w.on_serial_state(True,"test")
+        self.w.on_bytes(multi_encode(0xA3,0,scan_id=0,payload=bytes([0,0x18,0,0,0,34,0,0,0])))
+        a.refresh()
+        self.assertIn("仅见授时报文",a.text())
+        self.w.on_bytes(report(1,0,3015,0,3015))
+        self.assertIn("无有效帧",a.text())
+        self.assertEqual(a.fields["MQTT 连接"].text(),"已连接")
+        self.w.on_bytes(report(1,2,4000,15,3015))
+        self.assertIn("已连接",a.text())
+        self.assertEqual(a.fields["GNSS 授时"].text(),"保持")
+        self.assertEqual(a.fields["MQTT 已确认"].text(),"4 批")
+        self.assertFalse(self.w.multi_nodes)
+        a.received -= TIMEOUT
+        a.refresh()
+        self.assertIn("状态超时",a.text())
+        self.assertEqual(a.fields["MQTT 连接"].text(),"—")
+        self.w.on_serial_state(False,"")
+        self.assertIn("串口未连接",a.text())
+        self.w.import_log_text('{"raw_hex":"'+report(1,1,100,1,0).hex()+'"}')
+        self.assertIn("日志回放",a.text())
+        self.assertIsNone(a.snapshot)
+
     def select_view(self, mode):
+        if mode == TMR_CURRENT_VIEW:
+            self.w.current_mode.click()
+            return
         box = self.w.submode_box
         index = 0 if mode is None else box.findData(mode)
         self.assertGreaterEqual(index, 0)
         box.setCurrentIndex(index)
+
+    def test_data_note_follows_visible_format(self):
+        w = self.w
+        self.assertTrue(w.data_note.isHidden())
+        for button, mode, description in (
+                (w.ac_mode, 1, "逐点"), (w.ac_mode, 2, "每帧一路"),
+                (w.dc_mode, 3, "逐点"), (w.dc_mode, 4, "按节点"),
+                (w.dc_mode, 5, "分通道"), (w.mag_mode, 6, "组间空档"),
+                (w.mag_mode, 7, "参考频率")):
+            button.click()
+            self.select_view(mode)
+            self.assertTrue(w.data_note.isVisible())
+            self.assertIn(description, w.data_note.text())
+            self.assertFalse(w.data_note.wordWrap())
+        self.select_view(LEGACY_VIEW)
+        self.assertIn("8 kHz", w.data_note.text())
+        w.dc_mode.click()
+        self.select_view(None)
+        w.on_bytes(multi_encode(0x93, 0x1234, payload=b'\x01' + struct.pack('<HHHH', 1, 10, 20, 30)))
+        self.assertIn("16 位值直接使用", w.data_note.text())
+        self.select_view(4)  # The mode 04 selector also accepts legacy single-channel boards.
+        self.assertIn("16 位值直接使用", w.data_note.text())
+        w.multi_plot_tabs.setCurrentIndex(1)
+        self.assertIn("横轴为 DAC 码", w.data_note.text())
+        self.select_view(None)
+        w.multi_plot_tabs.setCurrentIndex(0)
+        w.on_bytes(wire(5, node=0x4567))
+        self.assertIn("分通道", w.data_note.text())
 
     def test_multi_adc_mask_filters_existing_and_incoming_values_by_node(self):
         p = self.w.mode_panel
@@ -337,11 +446,10 @@ class SevenModes(unittest.TestCase):
 
     def test_submode_options_before_data_and_per_category_selection(self):
         w = self.w
-        for button, modes in ((w.ac_mode, [1, 2]), (w.dc_mode, [3, 4, 5]), (w.mag_mode, [6, 7])):
+        for button, modes in ((w.ac_mode, [1, 2, 9]), (w.dc_mode, [3, 4, 5]), (w.mag_mode, [6, 7])):
             button.click()
-            extra = [TMR_CURRENT_VIEW] if button is w.mag_mode else []
             self.assertEqual([w.submode_box.itemData(i) for i in range(w.submode_box.count())],
-                             [None, *modes, LEGACY_VIEW, *extra])
+                             [None, *modes, LEGACY_VIEW])
             for mode in modes:
                 self.select_view(mode)
                 self.assertIs(w.content_stack.currentWidget(), w.mode_panel)
@@ -350,12 +458,14 @@ class SevenModes(unittest.TestCase):
             self.assertFalse(w.profile_by_node)
         self.select_view(TMR_CURRENT_VIEW)
         self.assertIs(w.content_stack.currentWidget(), w.tmr_current_panel)
+        self.assertTrue(w.submode_box.isHidden())
+        self.assertTrue(w.tmr_workspace_mode.isVisible())
         w.ac_mode.click()
-        self.assertEqual(w.submode_box.currentData(), 2)
+        self.assertEqual(w.submode_box.currentData(), 9)
         w.dc_mode.click()
         self.assertEqual(w.submode_box.currentData(), 5)
         w.mag_mode.click()
-        self.assertEqual(w.submode_box.currentData(), TMR_CURRENT_VIEW)
+        self.assertEqual(w.submode_box.currentData(), 7)
 
     def test_manual_old_single_ignores_four_channel_switch_and_resumes_auto(self):
         w = self.w
@@ -414,7 +524,58 @@ class SevenModes(unittest.TestCase):
         self.select_view(6)
         self.assertIs(w.content_stack.currentWidget(), w.magnetic_panel)
         self.select_view(None)
-        self.assertIs(w.content_stack.currentWidget(), w.magnetic_panel)
+        self.assertIs(w.content_stack.currentWidget(), w.tmr_current_panel)
+        self.assertTrue(w.tmr_current_panel.field)
+
+    def test_magnetic_mode6_scales_adc4_and_reports_dc_and_ac(self):
+        self.w.mag_mode.click()
+        self.select_view(6)
+        node = 0xDC80
+        self.w.on_bytes(wire(6, node=node, values=[8190, 8463, 8736]))
+        panel = self.w.mode_panel
+        panel.refresh()
+        self.assertEqual(panel.plot.getAxis("left").labelUnits, "G")
+        expected = [(code * 3000 / (4095 * 4)) * 0.02323949316732255 - 34.95558774661056
+                    for code in [8190, 8463, 8736]]
+        for actual, expected_point in zip(panel.curves[(node, 6, 0)].yData, expected, strict=True):
+            self.assertAlmostEqual(actual, expected_point)
+        self.assertAlmostEqual(panel.analysis.statistics["mean"], expected[1])
+        self.assertAlmostEqual(panel.analysis.statistics["ac_rms"], (expected[2] - expected[1]) * (2 / 3)**0.5)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "magnetic-raw.csv"
+            panel.write_csv(path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[1]["adc_raw"], "8463")
+        self.assertAlmostEqual(float(rows[1]["magnetic_field_g"]), expected[1])
+
+    def test_magnetic_mode7_scales_each_nodes_lockin_without_dc_offset(self):
+        self.w.mag_mode.click()
+        self.select_view(7)
+        slopes = {0xDC80: 0.02323949316732255, 0xDC7A: 0.021358074535467477}
+        for node in slopes:
+            self.w.on_bytes(wire(7, node=node, values=[0]))
+            self.w.on_bytes(wire(7, node=node, first=1, mono=2000, values=[200]))
+        panel = self.w.mode_panel
+        panel.refresh()
+        self.assertEqual(panel.plot.getAxis("left").labelUnits, "G RMS")
+        for node, slope in slopes.items():
+            values = panel.curves[(node, 7, 0)].yData
+            self.assertEqual(values[0], 0)
+            self.assertAlmostEqual(values[1], 2 * 3000 / 4095 * slope)
+        self.w.on_bytes(wire(7, node=0x1070, values=[200]))
+        panel.refresh()
+        self.assertEqual(panel.plot.getAxis("left").labelUnits, "")
+        self.assertEqual(panel.curves[(0xDC80, 7, 0)].yData[-1], 2)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "magnetic-lockin.csv"
+            panel.write_csv(path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        latest = {int(r["node_id"], 16): r for r in rows if r["lockin_centi"] == "200"}
+        for node, slope in slopes.items():
+            self.assertAlmostEqual(float(latest[node]["magnetic_lockin_rms_g"]), 2 * 3000 / 4095 * slope)
+        self.assertEqual(latest[0x1070]["magnetic_lockin_rms_g"], "")
 
     def test_all_modes_category_selection_and_csv(self):
         self.w.dc_mode.click()
@@ -479,6 +640,7 @@ class SevenModes(unittest.TestCase):
         self.assertEqual(self.w.mode_panel.streams[42,5,3][-1].legacy_adc,2303)
 
     def test_two_synchronized_nodes_align_despite_different_uplink_slots(self):
+        self.w.compatibility_view(7)
         for node, arrival, mono in [(10, 1000.0, 7000), (11, 1002.0, 4000)]:
             self.w.input_timestamp = arrival
             self.w.on_bytes(wire(7, node=node, mono=mono))

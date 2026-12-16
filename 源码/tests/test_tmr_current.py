@@ -24,7 +24,7 @@ class TmrCurrentTests(unittest.TestCase):
         seq, low = read_uart_wave(wave_text())
         _, wide = read_uart_wave(wave_text(512))
         rms_mv = (700 / np.sqrt(2)) * 3000 / 16380
-        self.assertEqual((seq, low.sens, wide.sens, len(wide.wave_ma)), (7, 32, 512, 256))
+        self.assertEqual((seq, low.sens, wide.sens, len(wide.wave_ma)), (7, 32, 512, 8192))
         self.assertAlmostEqual(low.rms_ma, 0.4107013788812754 * rms_mv, delta=0.02)
         self.assertAlmostEqual(wide.rms_ma, 8.053953362146206 + 3.173405099235895 * rms_mv,
                                delta=0.08)
@@ -35,16 +35,17 @@ class TmrCurrentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_uart_wave(wave_text().replace("END WAVE seq=7", "END WAVE seq=8"))
 
-    def test_preview_uses_old_plot_grid_and_unsmoothed_rms(self):
+    def test_preview_preserves_every_received_point(self):
         half = np.full(320, 35000, dtype=np.uint16)
         batch = np.r_[half, half + 1000]
         reading = measure_preview(batch, 32)
-        self.assertEqual(len(reading.wave_ma), 256)
-        np.testing.assert_allclose(np.diff(reading.time_s), 32 / 102400, atol=1e-16)
+        self.assertEqual(len(reading.wave_ma), 640)
+        np.testing.assert_allclose(np.diff(reading.time_s), 1 / 8000, atol=1e-16)
         self.assertAlmostEqual(reading.rms_ma, current_rms_ma(500 * 3000 / 65520, 32))
         self.assertIsNone(reading.average_ma)
         self.assertIsNone(measure_preview(batch[:639], 32))
-        self.assertEqual(len(preview_adc_trace(batch)), 256)
+        np.testing.assert_array_equal(preview_adc_trace(batch), batch)
+        np.testing.assert_array_equal(reading.wave_ma, reading.analysis_ma)
         self.assertAlmostEqual(float(preview_adc_trace(batch).mean()), float(batch.mean()))
 
     def test_tmr2103_calibrates_waveform_amplitudes_and_frame_rms(self):
@@ -68,7 +69,26 @@ class TmrCurrentTests(unittest.TestCase):
         self.assertEqual(e9f9.calibration_name, dc80.calibration_name)
         self.assertEqual(current_rms_ma(0.0, 32, node=0xDC80), 0.0)
         with self.assertRaises(ValueError):
-            measure_preview(batch, 512, node=0xE9F9)
+            measure_preview(batch, 512, node=0xDC80)
+
+    def test_e9f9_0512_fit_uses_offset_only_for_scalar_rms(self):
+        codes = np.rint(8190 + 711 * np.sin(2 * np.pi * np.arange(8192) / 2048)).astype(np.uint16)
+        frame = SimpleNamespace(codes=codes, stamp=SimpleNamespace(valid=False), adc_sum=4,
+                                sens=512, mean_mv=1500.0, rms_mv=92.09)
+        reading = measure_snapshot(frame, node=0xE9F9)
+        self.assertAlmostEqual(reading.rms_ma * reading.display_scale, 2.9683402225228193)
+        self.assertTrue(reading.rms_in_range)
+        self.assertEqual(reading.display_unit, "A")
+        self.assertEqual((len(reading.wave_ma), reading.analysis_rate), (8192, 102400))
+        self.assertAlmostEqual(float(reading.wave_ma.mean()), 0.0, places=9)
+        expected_h1 = codes.std() * 3000 / 16380 * 30.80943701555132
+        self.assertAlmostEqual(harmonic_rms(reading)[0], expected_h1, delta=0.003)
+        for rms_mv in (29.233762, 158.784551):
+            frame.rms_mv = rms_mv
+            self.assertTrue(measure_snapshot(frame, node=0xE9F9).rms_in_range)
+        for rms_mv in (1.0, 170.0):
+            frame.rms_mv = rms_mv
+            self.assertIn("超出标定范围", measure_snapshot(frame, node=0xE9F9).calibration_status)
 
     def test_tmr2103_nodes_use_their_own_calibration_ranges(self):
         frame = SimpleNamespace(codes=np.full(640, 32760), stamp=SimpleNamespace(valid=False),

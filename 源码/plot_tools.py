@@ -11,6 +11,7 @@ class PlotTools(QtWidgets.QWidget):
         self.traces = {}
         self.connected_curves = weakref.WeakSet()
         self.statistics = {}
+        self.magnetic_waveform = False
         self.cursor_point = None
         bar = QtWidgets.QHBoxLayout(self)
         bar.setContentsMargins(0, 0, 0, 0)
@@ -55,7 +56,7 @@ class PlotTools(QtWidgets.QWidget):
     def set_traces(self, traces, preferred=None):
         """Map stable identity to (label, PlotDataItem), preserving the selected trace."""
         traces = {key: value for key, value in traces.items() if value[1].isVisible()}
-        if list(traces) != list(self.traces):
+        if list(traces) != list(self.traces) or any(self.traces[k][0] != v[0] for k, v in traces.items()):
             old = self.track.currentData()
             self.track.blockSignals(True)
             self.track.clear()
@@ -107,14 +108,16 @@ class PlotTools(QtWidgets.QWidget):
         dx, dy = max(xr[1]-xr[0], 1e-12), max(yr[1]-yr[0], 1e-12)
         best = None
         for key, (name, curve) in self.traces.items():
-            xs, ys = self.samples(curve)
-            valid = np.flatnonzero(np.isfinite(xs) & np.isfinite(ys) & (xs>=xr[0]) & (xs<=xr[1]))
-            if not valid.size:
-                continue
-            distances = ((xs[valid]-x)/dx)**2 + ((ys[valid]-y)/dy)**2
-            j = int(np.argmin(distances)); idx = valid[j]
-            item = (float(distances[j]), key, name, float(xs[idx]), float(ys[idx]))
-            if best is None or item[0] < best[0]: best = item
+            visible = getattr(curve, "visible_samples", None)
+            batches = visible(*xr) if visible else (self.samples(curve),)
+            for xs, ys in batches:
+                valid = np.flatnonzero(np.isfinite(xs) & np.isfinite(ys) & (xs>=xr[0]) & (xs<=xr[1]))
+                if not valid.size:
+                    continue
+                distances = ((xs[valid]-x)/dx)**2 + ((ys[valid]-y)/dy)**2
+                j = int(np.argmin(distances)); idx = valid[j]
+                item = (float(distances[j]), key, name, float(xs[idx]), float(ys[idx]))
+                if best is None or item[0] < best[0]: best = item
         if best is None:
             self.clear_cursor()
             return
@@ -145,13 +148,28 @@ class PlotTools(QtWidgets.QWidget):
         entry = self.traces.get(self.track.currentData())
         self.statistics = {}
         if entry:
-            xs, ys = self.samples(entry[1])
             lo, hi = self.region.getRegion() if self.region_button.isChecked() else self.plot.viewRange()[0]
-            values = ys[np.isfinite(xs) & np.isfinite(ys) & (xs>=lo) & (xs<=hi)]
-            if values.size:
-                self.statistics = dict(count=int(values.size), mean=float(np.mean(values)),
-                    rms=float(np.sqrt(np.mean(values*values))), peak_to_peak=float(np.ptp(values)),
-                    minimum=float(np.min(values)), maximum=float(np.max(values)))
+            stats = getattr(entry[1], "window_statistics", None)
+            if stats is not None and (result := stats(lo, hi)) is not None:
+                self.statistics = result
+            else:
+                xs, ys = self.samples(entry[1])
+                values = ys[np.isfinite(xs) & np.isfinite(ys) & (xs>=lo) & (xs<=hi)]
+                if values.size:
+                    mean = float(np.mean(values))
+                    self.statistics = dict(count=int(values.size), mean=mean,
+                        rms=float(np.sqrt(np.mean(values*values))), peak_to_peak=float(np.ptp(values)),
+                        minimum=float(np.min(values)), maximum=float(np.max(values)))
+                    if self.magnetic_waveform:
+                        self.statistics["ac_rms"] = float(np.sqrt(np.mean((values - mean)**2)))
         s = self.statistics
+        if s and getattr(self, "envelope", False):
+            self.summary.setText(f"峰谷包络 · 最小 {s['minimum']:.6g} · 最大 {s['maximum']:.6g}")
+            return
+        if s and self.magnetic_waveform:
+            scope = "区间" if self.region_button.isChecked() else "窗口"
+            self.summary.setText(f"{scope} · 点数 {s['count']} · 直流均值 {s['mean']:.6g} G"
+                                 f" · 交流有效值 {s['ac_rms']:.6g} G · 峰峰值 {s['peak_to_peak']:.6g} G")
+            return
         self.summary.setText(("区间" if self.region_button.isChecked() else "窗口") +
             (f" · 点数 {s['count']} · 峰峰 {s['peak_to_peak']:.6g} · RMS {s['rms']:.6g} · 均值 {s['mean']:.6g} · 最小 {s['minimum']:.6g} · 最大 {s['maximum']:.6g}" if s else " · 点数 0"))

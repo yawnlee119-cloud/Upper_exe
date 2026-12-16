@@ -1,4 +1,24 @@
 {
+  "README.md": {
+    "bytes": 7729,
+    "sha256": "982e184e89aa4456e47233bac5f99c267a579c5db73c4b118b4eaff812c008e2"
+  },
+  "SensorWaveformViewer_UTC.spec": {
+    "bytes": 912,
+    "sha256": "aa78750fa5bcc4dffe3ab5beb792b9975b3337e829d5a2a66b7b1207892ed660"
+  },
+  "air_status.py": {
+    "bytes": 4402,
+    "sha256": "e7aab79be3e2688662687ef2a23106abbaee402014aece892e79574941349439"
+  },
+  "capture_history.py": {
+    "bytes": 11391,
+    "sha256": "edc1b2ec2d5329ea972cb6e0c5113ef9a8d8ec2fb5d763c55d66428ce55eb838"
+  },
+  "capture_waveform_image.py": {
+    "bytes": 4495,
+    "sha256": "502d710a12864ced9d496950cb2dbc55687af1da580f9e1682ea5948cca99194"
+  },
   "dac_scan.py": {
     "bytes": 35227,
     "sha256": "bc4c28a11c79b521a00cad54fb838c812695f75c8d2bd567dad5551b66ff8d80"
@@ -8,20 +28,16 @@
     "sha256": "c624f15015e48b02ca03a3c3e5cdbf58074db32174d05891811e6c4af67af4e0"
   },
   "magnetic_view.py": {
-    "bytes": 9139,
-    "sha256": "c45f59c8f0520c507f96fef4067851d6a2e53f184d695c7831a6807c045fc237"
+    "bytes": 14017,
+    "sha256": "5bc6f67812d77c9e8a80b02f824a9b6fbeed52062da9d9b6a9c575cc3fea98ea"
   },
   "mode_view.py": {
-    "bytes": 22192,
-    "sha256": "2299efd074d988c26e2a19b9ba0e0ade0adde256d5256afba1b861a9f3b7091b"
+    "bytes": 24384,
+    "sha256": "c173fe52c67d2d0423ee074f62f1a81bf668fbb5c688fbc28449ba7d3cecc0c9"
   },
   "plot_tools.py": {
-    "bytes": 7307,
-    "sha256": "5cac1f638ea58c7466b8b1a0923d8455b4b238fc3c6d8f645845a5d2f1801837"
-  },
-  "README.md": {
-    "bytes": 6811,
-    "sha256": "47c9509c14d701c7c3e4aba0db177eed87d60178717091b8a522791208dbfadc"
+    "bytes": 8496,
+    "sha256": "fd78ecdbe402965bec26a4ef38d582b1877020da51987a2b06ecf7bad275150d"
   },
   "requirements.txt": {
     "bytes": 54,
@@ -31,107 +47,135 @@
     "bytes": 146052,
     "sha256": "933645469654fbf044d26713f392a0c2533f49765e97f84e96d55be55b1e16bc"
   },
-  "SensorWaveformViewer_UTC.spec": {
-    "bytes": 599,
-    "sha256": "d75fcd1b5a1ef1d293b920f7aac926f2562260551d0126a39ee368ad706ab79b"
-  },
-  "tests/fixtures/indoor_uart.jsonl": {
+  "tests\\fixtures\\indoor_uart.jsonl": {
     "bytes": 38624,
     "sha256": "6797cf83ded27b76eb16d9e49d842da38612d02475e7e2120235ee0db6c86837"
   },
-  "tests/fixtures/magnetic_continuous_adc4.jsonl": {
+  "tests\\fixtures\\magnetic_continuous_adc4.jsonl": {
     "bytes": 91524,
     "sha256": "2c22681da0c7ee98bd2ae91606b67d033d3de6ddaf80d7fd1b4cf286298b1643"
   },
-  "tests/fixtures/magnetic_uart.jsonl": {
+  "tests\\fixtures\\magnetic_uart.jsonl": {
     "bytes": 52490,
     "sha256": "329c98f4fbeb1d44a69d0587ad77aad001742034c31f9eed3c143d8f2f124e24"
   },
-  "tests/fixtures/mode05_dac_scan.jsonl": {
+  "tests\\fixtures\\mode05_dac_scan.jsonl": {
     "bytes": 1361,
     "sha256": "bf54ff98b4924522c000ca8ebb18d1f56ce5eff54d815facb72bdd085e5b2a72"
   },
-  "tests/fixtures/mode05_eight_nodes.jsonl": {
+  "tests\\fixtures\\mode05_eight_nodes.jsonl": {
     "bytes": 20269,
     "sha256": "c1c4ec5ab3ef50d17b0b828f5ce8b591d8359112ac072a70e86d1916d3c1a088"
   },
-  "tests/fixtures/mode05_four_nodes_10hz.jsonl": {
+  "tests\\fixtures\\mode05_four_nodes_10hz.jsonl": {
     "bytes": 71920,
     "sha256": "a97887775e4101afc436726489e54067e44bc5a2faeccde5144020d9e589104b"
   },
-  "tests/fixtures/mode05_single_channel_scan.jsonl": {
+  "tests\\fixtures\\mode05_single_channel_scan.jsonl": {
     "bytes": 247,
     "sha256": "d40ad888cde5a66799cf232bef968c8d332b88f18cbc63103d2b066cd24fcbae"
   },
-  "tests/fixtures/mode05_slots.jsonl": {
+  "tests\\fixtures\\mode05_slots.jsonl": {
     "bytes": 3040,
     "sha256": "7b7005b8400000b594896ae20bca134be5c829f573a9d50c01fe64e07536bf9f"
   },
-  "tests/fixtures/seven_modes_uart.jsonl": {
+  "tests\\fixtures\\seven_modes_uart.jsonl": {
     "bytes": 2606,
     "sha256": "ec16c9154bebab7a8ee204fc2e03c7df9da37d0d67a340e320bfd93bb5f1500f"
   },
-  "tests/fixtures/single_dc_dac_scan.jsonl": {
+  "tests\\fixtures\\single_dc_dac_scan.jsonl": {
     "bytes": 804,
     "sha256": "8bd58ca5d7f364e0e5be9a10d3a92b7d5792dfaf9dc4b6bd16f7e09c0a0d2b5d"
   },
-  "tests/test_connection_logging.py": {
+  "tests\\test_air_tmr_integration.py": {
+    "bytes": 3880,
+    "sha256": "b94dc2503b5f9c4183b3a1128b076188304156355ad9ec9bc12213b73543e444"
+  },
+  "tests\\test_connection_logging.py": {
     "bytes": 4267,
     "sha256": "aec784e0fc3e863f0db3635407a9033484b7185a1d5b0f1a4ddfbb91f17eee80"
   },
-  "tests/test_dac_scan.py": {
+  "tests\\test_dac_scan.py": {
     "bytes": 21403,
     "sha256": "a7c67a6231c76153e00db343fe775b0ea41180b91e9e06480196030510b4bf3d"
   },
-  "tests/test_dc_channel_controls.py": {
-    "bytes": 15000,
-    "sha256": "608a430565b7dc203de533066ecb49c0b1f5105c4803e069247888f31e17bfe9"
+  "tests\\test_dc_channel_controls.py": {
+    "bytes": 15071,
+    "sha256": "76cceaa4fc604c95e53a4d7629b45568df3703f6061fc35a9c9fa119c7d79479"
   },
-  "tests/test_dc_single_and_disconnect.py": {
+  "tests\\test_dc_single_and_disconnect.py": {
     "bytes": 9949,
     "sha256": "b45c72b23e39f0cdc6da1c3834d3bba7fb3ee4b234d46b8b0b9d4a4d0b767746"
   },
-  "tests/test_eight_nodes.py": {
+  "tests\\test_eight_nodes.py": {
     "bytes": 9396,
     "sha256": "50b61bfdef2f66ef268ea73908ebfe79d8ee7bb48427326b47ccd541ef40ad72"
   },
-  "tests/test_lockin_precision.py": {
+  "tests\\test_lockin_precision.py": {
     "bytes": 11857,
     "sha256": "744b36d4096a19b925a4af47c57f363c8d8733f6a74c82a18b14d9b16431099b"
   },
-  "tests/test_magnetic_profile.py": {
-    "bytes": 6153,
-    "sha256": "75e14f01ef7d9c17d05feb04be8773d4a61f4eb144d8b3737fe8b38fbfd0e912"
+  "tests\\test_magnetic_profile.py": {
+    "bytes": 51352,
+    "sha256": "5cd89cf2b6a9ee9d5c4178e1316e38c37eeb1bea8b63f7814631e189d29850ff"
   },
-  "tests/test_mode05_groups.py": {
+  "tests\\test_mode05_groups.py": {
     "bytes": 6629,
     "sha256": "4ac7a780f52a39f010465662e822fcd831a6a9a0c7b4e14f5600da7409ba92ea"
   },
-  "tests/test_plot_tools.py": {
+  "tests\\test_plot_tools.py": {
     "bytes": 4558,
     "sha256": "547208e78fed0b5ea84fece9c8c34e43b3b4327013cd82b5ebf230965de56f22"
   },
-  "tests/test_relay_discharge.py": {
+  "tests\\test_relay_discharge.py": {
     "bytes": 19014,
     "sha256": "c5a2592a3eb3323dab6ba3f31d8e3a036b172e380e81ff13415c633477db9b05"
   },
-  "tests/test_seven_modes.py": {
-    "bytes": 14620,
-    "sha256": "649f1ab6f78743aa72f0d59cf2dbfdbd586ca625ed09fa7e8794b10f8fa30c80"
+  "tests\\test_seven_modes.py": {
+    "bytes": 33324,
+    "sha256": "fb37dbda37c15a48c231682daf12c424a1893ed5660c8d63398259d7212ec7ef"
   },
-  "tests/test_utc_delivery.py": {
+  "tests\\test_tmr_archive.py": {
+    "bytes": 6658,
+    "sha256": "c23650b47a5d82f16b39bd4f7ee6a2f0ebafaaa0fb813e96e4540768146f6d0c"
+  },
+  "tests\\test_tmr_current.py": {
+    "bytes": 7288,
+    "sha256": "39615e7e133a3d1e20a1efed1c9b88ed2cac55dc4ecac9736705c43be8b48a71"
+  },
+  "tests\\test_tmr_live.py": {
+    "bytes": 9353,
+    "sha256": "4cd8575e6fdd21f6e5cc3d2f910b7115e6c44c9985d1a7eb0a0ae4200180893d"
+  },
+  "tests\\test_tmr_lossless.py": {
+    "bytes": 3687,
+    "sha256": "a9d4ed51ce5e55b1211da616ae7f0aaf7adea2e366e598158deb2998340d9a05"
+  },
+  "tests\\test_tmr_raw_schedule.py": {
+    "bytes": 3068,
+    "sha256": "6f1a5dbdf28451177c291852800b76eff70134a9e9fd1c50ea0c2f21d3b90e37"
+  },
+  "tests\\test_tmr_rolling.py": {
+    "bytes": 7721,
+    "sha256": "50a58769fcfd2c80998fa8433483b39b40034f3be0af66454545a651e9670933"
+  },
+  "tests\\test_tmr_transient.py": {
+    "bytes": 10630,
+    "sha256": "5e2782b0a87f5960eca9d51bc8bf12a7b57f5ec5d8df32ec7f49fbff38b33151"
+  },
+  "tests\\test_utc_delivery.py": {
     "bytes": 8668,
     "sha256": "ec34621429a9ed58c5e5bf235e800ca51c7f8ef98349b47dac0c1b7abd0f74f5"
   },
-  "tests/test_waveform_time_units.py": {
+  "tests\\test_waveform_time_units.py": {
     "bytes": 6233,
     "sha256": "3a04d9465ddcef2886457ba8efde5136f28485ea6a0465daf7148bfbde560368"
   },
-  "tests/test_window_shutdown.py": {
+  "tests\\test_window_shutdown.py": {
     "bytes": 2123,
     "sha256": "87c6e73ee968b1f9b48fcc565c3ce97295744c5254ea67dde3d139376bf57749"
   },
-  "tests/verify_playback.py": {
+  "tests\\verify_playback.py": {
     "bytes": 4059,
     "sha256": "fc7ba0fa55a49c01f3f17a8ab2acf7127dc5177b83ff35341ae48f8fefefded8"
   },
@@ -139,25 +183,65 @@
     "bytes": 1023,
     "sha256": "e821bb41e09a34ae374bd550f8d6abeac99da55a50fa4df948df285a3d441685"
   },
-  "tools/package_release.py": {
+  "tmr_acquisition.py": {
+    "bytes": 5360,
+    "sha256": "558f30a1042aef37156768fc676bc7acab5a2fb94b6344a33168726303b1ae75"
+  },
+  "tmr_current.py": {
+    "bytes": 11754,
+    "sha256": "7334e44f3af063ecffeed6771b80de9422d1ebe713758ce8ca2d81a6a583bcb2"
+  },
+  "tmr_current_view.py": {
+    "bytes": 86315,
+    "sha256": "d56da57a2cf137f9a5e609b29aa9034f26354ff11b676e25cc9fd639552c7b54"
+  },
+  "tmr_export.py": {
+    "bytes": 8462,
+    "sha256": "1a5a758fbd570806eb98ed33a4f450551935eca824ba82992f333c5f5203c3fb"
+  },
+  "tmr_live.py": {
+    "bytes": 7510,
+    "sha256": "3279432e67a5ff8e6e67d83bcca449cb1b64b7be2683e3ad6fee0eb1d365c081"
+  },
+  "tmr_multi_view.py": {
+    "bytes": 30156,
+    "sha256": "facc16e0b34cf89bf235caed9ee360755ad94b6d323228829e5ac66bf4f70071"
+  },
+  "tmr_rolling.py": {
+    "bytes": 6526,
+    "sha256": "1a3e20a2c02ab369171cd89ba80ca343df84b5a9593773aef7a2925478203c4b"
+  },
+  "tmr_serial_commands.py": {
+    "bytes": 15848,
+    "sha256": "145da944ef5ad4c62862e433e8df9809d60f333055e76214b9bf66e0d58ae43b"
+  },
+  "tmr_trace.py": {
+    "bytes": 9609,
+    "sha256": "4083e60d83c328335d3f59cc46743ba543e5df6de1dc58ab89483001ef1a2862"
+  },
+  "tmr_wireless.py": {
+    "bytes": 32378,
+    "sha256": "3e3cc99e945acab5d6a924188a71518ff8371bfb386385e28b4f5cfcfd5144b6"
+  },
+  "tools\\package_release.py": {
     "bytes": 1536,
     "sha256": "8a5188de8c506328a559a2d22c450be167e8446c38961c7e33ec6057bd13e60e"
   },
-  "tools/preview_profiles.py": {
+  "tools\\preview_profiles.py": {
     "bytes": 1907,
     "sha256": "48a02f82fcf10b4e2a2c4daf072781a547da71fece5e1645f4251f9f692cb1c7"
   },
-  "tools/verify_release.py": {
+  "tools\\verify_release.py": {
     "bytes": 3082,
     "sha256": "52f8317e649648ff830d1d2de3d3ed28ce1ea81ba8a4753800c12b3646672dd1"
   },
   "utc_delivery.py": {
-    "bytes": 65931,
-    "sha256": "10d43a585738af4d21148c1d479f0a18746fcc6ea23355c1e7ed204459f3b9e7"
+    "bytes": 110738,
+    "sha256": "9c4c26ff6f2a9d4c4af15a5527e8185cedeadcdb1c0e32cbf14880a6604408f4"
   },
   "使用与接线指南.md": {
-    "bytes": 8173,
-    "sha256": "a0841b9fd5bedbab40057a1a0fd9303b23b71ca332354058d556cb3f3974e78a"
+    "bytes": 8142,
+    "sha256": "ce6074c89df2e2c0719603089371d3150b33dd61267b6f03c4551e5cb4860890"
   },
   "原版文件基线.json": {
     "bytes": 2823,
@@ -168,19 +252,15 @@
     "sha256": "e2a60c0b1f35dbfcaea2a585a6ede2376145acf6ae67d52de5588e7060ad6edb"
   },
   "构建与回放.md": {
-    "bytes": 12762,
-    "sha256": "ee795281e29ce75a9fa3dc13f0e1c3dba9b2928220386adbe1b3ad55562237d5"
+    "bytes": 13477,
+    "sha256": "ced96a22acac003f5419c768b3cbe8ce3403fbd9acb17c93f3f15863245b8fa5"
   },
-  "验证/EXE重复退出验证.json": {
+  "验证\\EXE重复退出验证.json": {
     "bytes": 305,
     "sha256": "2322ff1763b9ebf62ade5c8513f40dd33bdfb04f7be5a7389e08bf493e7a3954"
   },
-  "验证/串口上位机回放.json": {
+  "验证\\串口上位机回放.json": {
     "bytes": 10868,
     "sha256": "198d05c236a78f02e29ec15c10d591dd56d54340b5af37f84dfed812098d3a6c"
-  },
-  "../传感器波形查看器_UTC交付版.exe": {
-    "bytes": 54116693,
-    "sha256": "b05c837fe19fb8efbf3b85949500793b76e3d0cb49409d5624a068a124882c30"
   }
 }

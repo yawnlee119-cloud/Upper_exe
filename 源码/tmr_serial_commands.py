@@ -12,6 +12,7 @@ class TmrSerialCommands(QtWidgets.QWidget):
     write = QtCore.pyqtSignal(bytes)
     wave_received = QtCore.pyqtSignal(str)
     gain_changed = QtCore.pyqtSignal()
+    direct_closed = QtCore.pyqtSignal()
 
     def __init__(self, receiver_port, wireless_send, parent=None):
         super().__init__(parent)
@@ -24,6 +25,12 @@ class TmrSerialCommands(QtWidgets.QWidget):
         self.clock_ready = False
         self.partial_line = b""
         self.wave_lines = None
+        self.sens_target = None
+        self.waiting_sens_status = False
+        self.rdac_reply = None
+        self.sens_timeout = QtCore.QTimer(self)
+        self.sens_timeout.setSingleShot(True)
+        self.sens_timeout.timeout.connect(self.on_sens_timeout)
 
         self.setObjectName("tmrCommandBar")
         layout = QtWidgets.QHBoxLayout(self)
@@ -32,9 +39,16 @@ class TmrSerialCommands(QtWidgets.QWidget):
         layout.addWidget(QtWidgets.QLabel("指令"))
         self.command = QtWidgets.QLineEdit()
         self.command.setFont(QtGui.QFont("Consolas", 10))
-        self.command.setPlaceholderText("STATUS / SET SENS / SET BLE 07")
+        self.command.setPlaceholderText("STATUS / SET SENS / CMD+…")
         self.command.setFixedWidth(168)
-        self.command.setToolTip("蓝牙支持 STATUS 和 SET SENS。其他指令可走采集板直连。")
+        self.command.setToolTip(
+            "STATUS　回读采集板实际档位\n"
+            "SET SENS 0032 / SET SENS 0512　直接写入并回读档位\n"
+            "CMD+OK　进入调节模式；CMD+EXIT　退出调节模式\n"
+            "CMD+SENS+W+0032 / CMD+ZERO+W+0256　调节当前值\n"
+            "CMD+SENS+SAVE / CMD+ZERO+SAVE　保存对应设置\n"
+            "SET BLE 06 / SET BLE 07　切换波形与多节点锁相模式"
+        )
         self.command.returnPressed.connect(self.send_entry)
         layout.addWidget(self.command)
         self.send_button = QtWidgets.QPushButton("发送")
@@ -66,7 +80,32 @@ class TmrSerialCommands(QtWidgets.QWidget):
         self.connect_button.clicked.connect(self.toggle_connection)
         port_bar.addWidget(self.connect_button)
         direct.addLayout(port_bar)
-        direct.addWidget(QtWidgets.QLabel("115200 baud / 8N1 · 连接后在主界面发送采集板指令"))
+        direct.addWidget(QtWidgets.QLabel("115200 baud / 8N1 · TTL 的 TX 接采集板 RX，RX 接 TX，并共地"))
+        controls = QtWidgets.QHBoxLayout()
+        self.direct_sens = QtWidgets.QComboBox()
+        for value in (32, 512):
+            self.direct_sens.addItem(f"SENS {value:04d}", value)
+        controls.addWidget(self.direct_sens)
+        self.direct_apply = QtWidgets.QPushButton("写入并回读")
+        self.direct_apply.clicked.connect(self.write_direct_sens)
+        controls.addWidget(self.direct_apply)
+        self.direct_status = QtWidgets.QPushButton("读取档位")
+        self.direct_status.clicked.connect(lambda: self.send_direct("STATUS"))
+        controls.addWidget(self.direct_status)
+        self.direct_entry = QtWidgets.QLineEdit()
+        self.direct_entry.setPlaceholderText("STATUS / CMD+SENS+W+0512 / CMD+SENS+SAVE")
+        self.direct_entry.returnPressed.connect(self.send_direct_entry)
+        controls.addWidget(self.direct_entry, 1)
+        self.direct_send = QtWidgets.QPushButton("发送")
+        self.direct_send.clicked.connect(self.send_direct_entry)
+        controls.addWidget(self.direct_send)
+        direct.addLayout(controls)
+        self.direct_feedback = QtWidgets.QLabel("请选择采集板的 USB 转 TTL 串口")
+        self.direct_feedback.setWordWrap(True)
+        direct.addWidget(self.direct_feedback)
+        self.direct_controls = (self.direct_sens, self.direct_apply, self.direct_status,
+                                self.direct_entry, self.direct_send)
+        self.update_direct_controls()
 
         logs = QtWidgets.QTabWidget()
         self.log = self.add_log(logs, "操作记录")
@@ -141,6 +180,8 @@ class TmrSerialCommands(QtWidgets.QWidget):
         self.clock_ready = False
         self.partial_line = b""
         self.wave_lines = None
+        self.rdac_reply = None
+        self.finish_direct_sens()
         self.ports.setEnabled(not connected)
         self.refresh_button.setEnabled(not connected)
         self.connect_button.setEnabled(True)
@@ -153,6 +194,7 @@ class TmrSerialCommands(QtWidgets.QWidget):
             self.send("STATUS")
         elif was_connected:
             self.note("采集板串口已断开。")
+            self.direct_closed.emit()
 
     def shutdown(self):
         if self.thread is not None and self.thread.isRunning():
@@ -165,6 +207,34 @@ class TmrSerialCommands(QtWidgets.QWidget):
         self.feedback.setToolTip(text)
         self.feedback.show()
         self.log.appendPlainText(text)
+        self.direct_feedback.setText(text)
+
+    def update_direct_controls(self):
+        for control in self.direct_controls:
+            control.setEnabled(self.connected and self.sens_target is None)
+
+    def finish_direct_sens(self):
+        self.sens_timeout.stop()
+        self.sens_target = None
+        self.waiting_sens_status = False
+        self.update_direct_controls()
+
+    def on_sens_timeout(self):
+        self.finish_direct_sens()
+        self.note("采集板回读超时。请检查直连串口及 TX、RX、GND 后读取档位。")
+
+    def write_direct_sens(self):
+        self.send_direct(f"SET SENS {self.direct_sens.currentData():04d}")
+
+    def send_direct_entry(self):
+        if self.send_direct(self.direct_entry.text()):
+            self.direct_entry.clear()
+
+    def send_direct(self, command):
+        if not self.connected:
+            self.note("请先连接采集板串口。")
+            return False
+        return self.send(command)
 
     def send_entry(self):
         if self.send(self.command.text()):
@@ -182,19 +252,32 @@ class TmrSerialCommands(QtWidgets.QWidget):
             if command.startswith("CMD+") or parts in (["SET", "BLE", "06"], ["SET", "BLE", "07"]):
                 return self.wireless_send(parts)
             if self.wireless_send(parts):
-                self.note("蓝牙指令已排队，执行结果见采集档位。")
+                if parts[:2] != ["SET", "SENS"]:
+                    self.note("等待采集板蓝牙回执。")
                 return True
             self.note("蓝牙支持 STATUS、SET SENS、SET BLE 06/07 和 CMD+ 调节指令。")
+            return False
+        if self.sens_target is not None:
+            self.note("正在等待本次 SENS 回读。")
             return False
         if parts[0] in ("CAPTURE", "START") and not self.clock_ready:
             self.note("请等到采集板串口已对时后再启动采集。")
             return False
         if parts[:2] == ["SET", "SENS"] or command.startswith("CMD+SENS+"):
             self.gain_changed.emit()
+        target = re.fullmatch(r"(?:SET SENS\s+|CMD\+SENS\+W\+)([0-9]{1,4})", command)
+        if target and int(target[1]) <= 1023:
+            self.sens_target = int(target[1])
+            self.rdac_reply = None
+            self.update_direct_controls()
+            self.sens_timeout.start(2500)
         self.note(f"已发送 {command}，等待采集板回执。")
+        self.write_line(command)
+        return True
+
+    def write_line(self, command):
         self.raw.appendPlainText("发送  " + command)
         self.write.emit((command + "\r\n").encode("ascii"))
-        return True
 
     def on_bytes(self, chunk):
         if not self.connected:
@@ -226,16 +309,42 @@ class TmrSerialCommands(QtWidgets.QWidget):
         else:
             self.raw.appendPlainText(line)
             sens = re.search(r"\bsens=(\d+)\b", line) if line.startswith("STATUS ") else None
-            if sens:
+            rdac = re.fullmatch(r"SENS_RDAC value=(\d+)", line)
+            if rdac:
+                self.rdac_reply = int(rdac[1])
+            elif line == "SENS_RDAC error=SPI":
+                self.rdac_reply = -1
+            elif sens:
                 value = int(sens[1])
-                hint = "同一块板可选择对应固定档位" if value in (32, 512) else "当前档位无对应标定"
-                self.note(f"采集板回报 SENS {value:04d} · {hint}")
-            elif line.startswith("CLOCK ") and not self.clock_ready:
+                rdac_value, self.rdac_reply = self.rdac_reply, None
+                if self.waiting_sens_status:
+                    expected = self.sens_target
+                    self.finish_direct_sens()
+                    if value != expected or (rdac_value is not None and rdac_value != expected):
+                        self.note(f"SENS 写入未确认 · 目标 {expected:04d}，板端 STATUS {value:04d}")
+                    elif rdac_value is None:
+                        self.note(f"旧固件 STATUS 报告 SENS {value:04d}，仅提供状态回报")
+                    else:
+                        self.note(f"写入 SENS {value:04d}，采集板 RDAC 回读一致")
+                elif self.sens_target is None:
+                    detail = "RDAC 回读一致" if rdac_value == value else (
+                        "RDAC 回读失败" if rdac_value is not None else "STATUS 回报")
+                    self.note(f"采集板 SENS {value:04d} · {detail}")
+            elif line.startswith("CLOCK ") and not self.clock_ready and self.sens_target is None:
                 self.send(f"TIME {int(time.time())}")
             elif line.startswith("OK TIME"):
                 self.clock_ready = True
                 self.note("采集板串口已对时")
             elif line.startswith(("OK ", "ERR ")):
+                if self.sens_target is not None:
+                    if line.startswith("ERR "):
+                        self.finish_direct_sens()
+                        self.note("采集板拒绝写入 · " + line)
+                    elif not self.waiting_sens_status and (line == "OK POT" or line.startswith("OK SENS ")):
+                        self.waiting_sens_status = True
+                        self.rdac_reply = None
+                        self.write_line("STATUS")
+                    return
                 self.note(line)
                 action = line[3:].split(" ", 1)[0].rstrip(";")
                 if line.startswith("OK ") and action in ("START", "STOP", "SET", "SENS", "POT", "CMD_MODE", "CMD_EXIT"):

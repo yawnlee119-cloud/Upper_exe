@@ -3,22 +3,27 @@ import argparse
 import csv
 import json
 import math
+import numpy as np
 import re
 import sys
 import struct
 import time
 from time_windows import configure_window_combo
+from air_status import AirStatusButton
 from datetime import datetime, timezone
 from pathlib import Path
 
+from capture_history import CaptureHistory
 from dac_scan import FourChannelScan, PARAMETERS
 from plot_tools import PlotTools
 from mode_view import (ModePanel, MODE_CATEGORY, RAW, LOCKIN, LOCKIN_GROUP, decode_info, decode_measurements,
                        four_channel_legacy, legacy_lockin_blocks, validate_mode)
-from magnetic_view import MagneticPanel, decode_wave, DEVICE_INFO, MAGNETIC_WAVEFORM, ELECTRIC, MAGNETIC
+from magnetic_view import WaveBlock, MagneticPanel, decode_wave, DEVICE_INFO, MAGNETIC_WAVEFORM, ELECTRIC, MAGNETIC
 from tmr_current_view import TMR_CURRENT_VIEW, TmrCurrentPanel
 from tmr_multi_view import TmrMultiView
-from tmr_wireless import COMMAND as TMR_WIRELESS_COMMAND, REPLY as TMR_WIRELESS_REPLY, WAVE as TMR_WIRELESS_WAVE
+from tmr_wireless import (COMMAND as TMR_WIRELESS_COMMAND, REPLY as TMR_WIRELESS_REPLY,
+                          WAVE as TMR_WIRELESS_WAVE, RAW_WAVE as TMR_WIRELESS_RAW_WAVE,
+                          RAW_CAPTURE as TMR_WIRELESS_RAW_CAPTURE)
 from tmr_wireless import POT as TMR_WIRELESS_POT, SET_MODE as TMR_WIRELESS_SET_MODE
 from sensor_waveform_viewer import (
     MainWindow, MultiFrameParser, multi_encode, decode_measurement_records, QtCore, QtGui, QtWidgets, SampleTime, RelayState,
@@ -28,13 +33,30 @@ from sensor_waveform_viewer import (
 )
 
 APP_NAME = "传感器波形查看器 · UTC交付版"
-APP_VERSION = "2026.11.29.1"
+APP_VERSION = "2026.12.16.1"
 SERIAL_BAUD = 2_000_000
 LEGACY_VIEW = "legacy"
 SUBMODE_NAMES = {
     1: "单路原始波形", 2: "多路 ADC 原始波形", 3: "单路原始波形",
     4: "单路一对多 · 锁相幅值", 5: "多路 ADC 锁相幅值",
     6: "一对一 · 原始波形", 7: "一对多 · 锁相幅值",
+    9: "单路一对多波形（自动量程）",
+}
+SINGLE_ADC_NOTE = "16 位无符号 ADC 码，按采样率逐点绘制。"
+DATA_NOTES = {
+    9: "各节点一路 8 kHz 波形。16 位折算码减 32768 得居中值。",
+    1: SINGLE_ADC_NOTE,
+    2: "每帧一路 16 位无符号 ADC 码，按采样率分别绘制各通道波形。",
+    3: SINGLE_ADC_NOTE,
+    4: "32 位无符号锁相值除以 100，按节点绘制有效值（ADC count RMS）。",
+    5: "每通道一个 32 位无符号锁相值，除以 100 后分通道绘制有效值（ADC count RMS）。",
+    6: "16 位无符号磁场采样码，按采样率逐点绘制，分组采集保留组间空档。",
+    7: "32 位无符号锁相值除以 100，分节点显示参考频率处的有效值（ADC count RMS）。",
+}
+LEGACY_NOTES = {
+    "交流": "取每条记录的 16 位 ADC 码，按节点和接收时间绘制。",
+    "直流": "按节点绘制锁相有效值（ADC count RMS），16 位值直接使用，32 位值除以 100。",
+    "磁场": "16 位无符号采样码按 8 kHz 绘制，减 32768 得居中值。",
 }
 TIME_COLUMNS = [
     "sampled_at_utc_ms", "sampled_at_utc", "sample_mono_ms", "sample_block_seq",
@@ -112,7 +134,8 @@ def read_log(path):
 class DeliveryWindow(MainWindow):
     pc_time_write = QtCore.pyqtSignal(int, int, bool)
     multi_time_axis_title = "接收相对时间"
-    def __init__(self):
+    def __init__(self, capture_history=None):
+        self.capture_history = capture_history if capture_history is not None else CaptureHistory()
         self.profile_type = None
         self.display_profile = None
         self.delivery_ready = False
@@ -127,9 +150,7 @@ class DeliveryWindow(MainWindow):
         self.tmr_mode_pending = {}
         self.tmr_workspace_mode_chosen = False
         self.tmr_switch_deadline = 0.0
-        self.tmr_switch_sent = set()
-        self.tmr_switch_released = False
-        self.tmr_single_peer_since = None
+        self.tmr_switch_attempts = {}
         self.pc_time_id = 0
         self.pc_time_requests = {}
         self.pc_time_error = ""
@@ -140,7 +161,7 @@ class DeliveryWindow(MainWindow):
         super().__init__()
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.close_on_app_quit)
-        self.setWindowTitle(f"{APP_NAME}  {APP_VERSION} · TMR 电流 v0.4.4")
+        self.setWindowTitle(f"{APP_NAME}  {APP_VERSION} · TMR v0.5.7")
         self.resize(1280, 790)
         self.multi_mode.setChecked(True)
         self.multi_hold_data.setChecked(True)
@@ -155,10 +176,13 @@ class DeliveryWindow(MainWindow):
         self.selector_category = None
         self.make_monitor_layout()
         self.tmr_wireless_timer = QtCore.QTimer(self)
-        self.tmr_wireless_timer.setInterval(50)
+        self.tmr_wireless_timer.setInterval(20)
         self.tmr_wireless_timer.timeout.connect(self.poll_tmr_wireless)
         self.delivery_ready = True
         self.on_sensor_mode_changed()
+        if self.capture_history.skipped:
+            self.statusBar().showMessage(
+                f"有 {self.capture_history.skipped} 组采集历史无法读取，其余记录已恢复", 15000)
         self.disable_command_controls()
         self.health_timer = QtCore.QTimer(self)
         self.health_timer.timeout.connect(self.check_input_health)
@@ -186,21 +210,33 @@ class DeliveryWindow(MainWindow):
         self.port_combo.parentWidget().hide()
         self.baud_combo.setCurrentText(str(SERIAL_BAUD))
         self.mag_mode = QtWidgets.QCheckBox("磁场")
+        self.current_mode = QtWidgets.QCheckBox("电流")
         self.sensor_modes.addButton(self.mag_mode)
+        self.sensor_modes.addButton(self.current_mode)
         self.ac_mode.setText("交流")
         self.dc_mode.setText("直流")
-        for button in (self.dc_mode, self.ac_mode, self.mag_mode):
+        for button in (self.dc_mode, self.ac_mode, self.mag_mode, self.current_mode):
             toolbar.addWidget(button)
             button.show()
             button.pressed.connect(self.select_category_manually)
         self.mag_mode.toggled.connect(self.on_sensor_mode_changed)
+        self.current_mode.toggled.connect(self.on_sensor_mode_changed)
         toolbar.addSpacing(16)
-        self.port_combo.setMaximumWidth(270)
+        self.port_combo.setMaximumWidth(250)
+        self.port_combo.setToolTip("选择接收器的 USB 串口。系统蓝牙虚拟串口不连接自制接收器。")
         for widget in (self.port_combo, self.refresh_button, self.connect_button):
             toolbar.addWidget(widget)
             widget.show()
+        self.receiver_type = QtWidgets.QComboBox()
+        self.receiver_type.addItem("V2 · 2000000", SERIAL_BAUD)
+        self.receiver_type.addItem("原版 · 460800", 460800)
+        self.receiver_type.addItem("原版 · 921600", 921600)
+        self.receiver_type.setMinimumWidth(140)
+        self.receiver_type.setToolTip("自制接收器用 V2。原版 USART1 源码为 460800，旧软件默认 921600。采集板直连用 115200。")
+        self.receiver_type.currentIndexChanged.connect(self.choose_receiver)
+        toolbar.addWidget(self.receiver_type)
         self.session_reset_button = QtWidgets.QPushButton("复位")
-        self.session_reset_button.setToolTip("关闭当前串口，清空本次会话并返回初始界面")
+        self.session_reset_button.setToolTip("关闭串口并复位实时显示，保留采集记录")
         self.session_reset_button.clicked.connect(self.reset_session)
         toolbar.addWidget(self.session_reset_button)
         self.multi_relay_button.setText("放电")
@@ -209,6 +245,8 @@ class DeliveryWindow(MainWindow):
         self.multi_relay_status.setWordWrap(False)
         toolbar.addWidget(self.multi_relay_status)
         toolbar.addStretch(1)
+        self.air_status = AirStatusButton(self)
+        toolbar.addWidget(self.air_status)
         self.import_button = QtWidgets.QPushButton("Air 调试日志")
         self.import_button.clicked.connect(self.choose_log)
         self.debug_log_button.setText("蓝牙调试日志")
@@ -222,7 +260,8 @@ class DeliveryWindow(MainWindow):
         self.submode_box = QtWidgets.QComboBox()
         self.submode_box.setAccessibleName("子模式")
         self.submode_box.currentIndexChanged.connect(self.change_submode)
-        node_bar.addWidget(QtWidgets.QLabel("子模式"))
+        self.submode_label = QtWidgets.QLabel("子模式")
+        node_bar.addWidget(self.submode_label)
         node_bar.addWidget(self.submode_box)
         self.disconnect_nodes = QtWidgets.QComboBox()
         self.disconnect_nodes.setMinimumWidth(170)
@@ -234,10 +273,15 @@ class DeliveryWindow(MainWindow):
         node_bar.addWidget(self.disconnect_status)
         self.tmr_mode_button = QtWidgets.QToolButton()
         self.tmr_mode_button.setText("蓝牙模式")
+        self.tmr_mode_button.setMinimumWidth(96)
         self.tmr_mode_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         menu = QtWidgets.QMenu(self.tmr_mode_button)
         menu.addAction("06 · 连续波形", lambda: self.send_tmr_mode(6))
         menu.addAction("07 · 一对多锁相", lambda: self.send_tmr_mode(7))
+        menu.addSeparator()
+        menu.addAction("兼容 · 查看锁相幅值", lambda: self.compatibility_view(7))
+        menu.addAction("兼容 · 原始通道", lambda: self.compatibility_view(6))
+        menu.addAction("返回统一波形", lambda: self.compatibility_view(None))
         self.tmr_mode_button.setMenu(menu)
         self.tmr_mode_button.hide()
         node_bar.addWidget(self.tmr_mode_button)
@@ -279,8 +323,13 @@ class DeliveryWindow(MainWindow):
         node_bar.addWidget(self.single_dac_bar)
         node_bar.addStretch(1)
         root.insertLayout(1, node_bar)
+        self.data_note = QtWidgets.QLabel()
+        self.data_note.setAccessibleName("数据说明")
+        self.data_note.hide()
+        root.insertWidget(2, self.data_note)
         self.disconnect_button.clicked.connect(self.release_selected_node)
         self.disconnect_nodes.currentIndexChanged.connect(self.update_disconnect_controls)
+        self.disconnect_nodes.currentIndexChanged.connect(self.refresh_time_labels)
         self.disconnect_nodes.activated.connect(self.request_tmr_node)
         self.multi_relay_controls.hide()
         self.multi_dc_controls.hide()
@@ -310,13 +359,30 @@ class DeliveryWindow(MainWindow):
         self.magnetic_panel.export.clicked.connect(self.export_magnetic_csv)
         self.mode_panel = ModePanel()
         self.content_stack.addWidget(self.mode_panel)
+        self.multi_plot_tabs.currentChanged.connect(self.update_data_note)
+        self.tmr_batch_records = [record for _, record in self.capture_history.entries]
         self.tmr_current_panel = TmrCurrentPanel(
             self.magnetic_panel,
             lambda: self.port_combo.currentData() if self.connect_button.isChecked() else None,
             self.write_tmr_wireless,
-            self, wireless_mode=self.send_tmr_mode)
+            self, wireless_mode=self.send_tmr_mode, batch_records=self.tmr_batch_records)
         self.content_stack.addWidget(self.tmr_current_panel)
-        self.tmr_multi_view = TmrMultiView(self.write_tmr_wireless, self.disconnect_nodes.currentData, self)
+        self.live_export = QtWidgets.QPushButton("导出预览")
+        self.live_export.setToolTip("导出连续流最近 10 秒内的 ADC 码、采样序号和换算值。")
+        self.live_export.clicked.connect(self.export_magnetic_csv)
+        node_bar.addWidget(self.live_export)
+        self.tmr_multi_view = TmrMultiView(self.write_tmr_wireless, self.disconnect_nodes.currentData, self,
+                                         batch_records=self.tmr_batch_records)
+        self.tmr_current_panel.record_added.connect(lambda record: self.add_tmr_batch_record("single", record))
+        self.tmr_multi_view.record_added.connect(lambda record: self.add_tmr_batch_record("multi", record))
+        for view, record in self.capture_history.entries:
+            panel = self.tmr_current_panel if view == "single" else self.tmr_multi_view
+            panel.add_record(record, restored=True)
+        for panel in (self.tmr_current_panel, self.tmr_multi_view):
+            panel.clear_capture.clicked.connect(self.clear_tmr_records)
+            panel.acquisition.capacity.clicked.connect(self.tmr_history_settings)
+        self.update_tmr_record_buttons()
+        self.tmr_current_panel.serial_commands.direct_closed.connect(self.refresh_tmr_after_direct)
         self.content_stack.addWidget(self.tmr_multi_view)
         self.dac_scan = FourChannelScan(self)
         self.single_dac_value.valueChanged.connect(self.dac_scan.dac_value.setValue)
@@ -357,9 +423,10 @@ class DeliveryWindow(MainWindow):
         if not self.delivery_ready:
             return
         cat = self.current_category()
-        nodes = [n for n in self.multi_nodes.values() if
-            (n.node_id not in self.profile_by_node or MODE_CATEGORY[self.profile_by_node[n.node_id][0]] == cat)]
         tmr_workspace = self.in_tmr_workspace()
+        nodes = [n for n in self.multi_nodes.values() if
+            (tmr_workspace or n.node_id not in self.profile_by_node or
+             MODE_CATEGORY[self.profile_by_node[n.node_id][0]] == cat)]
         if tmr_workspace:
             nodes = [n for n in nodes if n.node_id in self.tmr_known_nodes]
         elif cat in self.manual_submodes:
@@ -391,11 +458,23 @@ class DeliveryWindow(MainWindow):
             not tmr_workspace or pending or not peer or not peer.online) else
             ('请选择节点' if peer is None else ('在线' if peer.online else '连接中' if peer.link_state == 2 else '离线')))
         self.tmr_workspace_mode.setVisible(tmr_workspace)
+        if tmr_workspace and self.tmr_current_panel.original:
+            self.disconnect_button.setEnabled(False)
+            self.disconnect_status.setText("原版 · 无节点编号")
+            self.disconnect_nodes.setEnabled(False)
+        else:
+            self.disconnect_nodes.setEnabled(True)
         magnetic_mode = (cat == "磁场" and self.content_stack.currentWidget() is self.mode_panel and
                          self.manual_submodes.get(cat, self.detected_submodes.get(cat)) == 7)
-        self.tmr_mode_button.setVisible(magnetic_mode)
-        self.tmr_mode_button.setEnabled(bool(magnetic_mode and self.serial_live and not self.log_source and
-                                              peer and peer.online and node_id not in self.tmr_mode_pending))
+        self.live_export.setVisible(tmr_workspace and self.content_stack.currentWidget() is self.tmr_current_panel
+                                    and not self.tmr_current_panel.wireless.preview_only)
+        self.tmr_mode_button.setVisible((magnetic_mode or tmr_workspace or cat == "磁场")
+                                        and not self.tmr_current_panel.original)
+        magnetic_mode = magnetic_mode or tmr_workspace or cat == "磁场"
+        self.tmr_mode_button.setEnabled(bool(magnetic_mode))
+        for action in self.tmr_mode_button.menu().actions()[:2]:
+            action.setEnabled(bool(self.serial_live and not self.log_source and peer and peer.online
+                                   and node_id not in self.tmr_mode_pending))
         self.update_single_dac_controls()
         if tmr_workspace:
             self.select_tmr_preview_node()
@@ -454,8 +533,6 @@ class DeliveryWindow(MainWindow):
 
     def select_category_manually(self):
         self.user_selected_category = True
-        if not self.mag_mode.isChecked():
-            self.tmr_switch_deadline = 0.0
 
     def open_dac_scan(self):
         if self.current_category() != "直流":
@@ -503,7 +580,7 @@ class DeliveryWindow(MainWindow):
 
     def reset_session(self):
         # Each window owns its serial worker, so old replies cannot enter the new session.
-        new_window = DeliveryWindow()
+        new_window = DeliveryWindow(self.capture_history)
         new_window.restoreGeometry(self.saveGeometry())
         old_port = self.port_combo.currentData()
         if old_port:
@@ -516,7 +593,41 @@ class DeliveryWindow(MainWindow):
         new_window.raise_()
         new_window.activateWindow()
 
+    def compatibility_view(self, mode):
+        self.mag_mode.setChecked(True)
+        self.submode_box.setCurrentIndex(self.submode_box.findData(mode))
+
+    def refresh_ports(self):
+        previous = self.port_combo.currentData()
+        super().refresh_ports()
+        if previous is None or self.port_combo.findData(previous) < 0:
+            candidates = [i for i in range(self.port_combo.count())
+                          if "USB" in self.port_combo.itemText(i).upper()
+                          or "STLINK" in self.port_combo.itemText(i).upper()]
+            if candidates:
+                self.port_combo.setCurrentIndex(candidates[0])
+
+    def choose_receiver(self):
+        self.baud_combo.setCurrentText(str(self.receiver_type.currentData()))
+        original = self.receiver_type.currentIndex() != 0
+        panel = self.tmr_current_panel
+        panel.original = original
+        self.parser.clear()
+        self.magnetic_panel.reset()
+        panel.reset_range()
+        for control in (self.ac_mode, self.dc_mode, self.tmr_workspace_mode, panel.periodic,
+                        panel.serial_commands, panel.gain):
+            control.setEnabled(not original)
+        if original:
+            self.tmr_workspace_mode_chosen = True
+            self.tmr_workspace_mode.setCurrentIndex(0)
+            self.manual_submodes.pop("磁场", None)
+            self.mag_mode.setChecked(True)
+        self.update_page()
+
     def current_category(self):
+        if self.current_mode.isChecked():
+            return "电流"
         if self.mag_mode.isChecked():
             return "磁场"
         return "直流" if self.dc_mode.isChecked() else "交流"
@@ -525,57 +636,91 @@ class DeliveryWindow(MainWindow):
         cat = self.current_category()
         manual = self.manual_submodes.get(cat)
         detected = self.detected_submodes.get(cat)
+        current_page = cat == "电流"
+        unified = current_page or (cat == "磁场" and manual is None and detected != 6)
+        self.submode_label.setVisible(not unified)
+        self.submode_box.setVisible(not unified)
         legacy_name = "连续波形（兼容）" if cat == "磁场" else "旧单路一对多（兼容）"
         if cat != self.selector_category:
             self.selector_category = cat
             with QtCore.QSignalBlocker(self.submode_box):
                 self.submode_box.clear()
-                self.submode_box.addItem("自动识别", None)
-                for mode, category in MODE_CATEGORY.items():
-                    if category == cat:
-                        self.submode_box.addItem(SUBMODE_NAMES[mode], mode)
-                self.submode_box.addItem(legacy_name, LEGACY_VIEW)
-                if cat == "磁场":
-                    self.submode_box.addItem("TMR 电流", TMR_CURRENT_VIEW)
-                self.submode_box.setCurrentIndex(self.submode_box.findData(manual) if manual else 0)
+                if current_page:
+                    self.submode_box.addItem("电流", TMR_CURRENT_VIEW)
+                else:
+                    self.submode_box.addItem("自动识别", None)
+                    for mode, category in MODE_CATEGORY.items():
+                        if category == cat:
+                            self.submode_box.addItem(SUBMODE_NAMES[mode], mode)
+                    self.submode_box.addItem(legacy_name, LEGACY_VIEW)
+                    self.submode_box.setCurrentIndex(self.submode_box.findData(manual) if manual else 0)
         auto_name = legacy_name if detected == LEGACY_VIEW else SUBMODE_NAMES.get(detected)
         auto_text = f"自动识别 · {auto_name}" if auto_name else "自动识别"
-        if self.submode_box.itemText(0) != auto_text:
+        if not current_page and self.submode_box.itemText(0) != auto_text:
             self.submode_box.setItemText(0, auto_text)
-        view = manual or detected
+        view = TMR_CURRENT_VIEW if unified else manual or detected
         # The old single-node format has its own plot, sample timing and DAC controls.
         if (manual in (4, 6) and cat in self.legacy_categories
                 and not any(p[0] == manual for p in self.profile_by_node.values())):
             view = LEGACY_VIEW
         typed_mode = view if isinstance(view, int) else None
-        self.mode_panel.set_category(cat, typed_mode)
+        if not current_page:
+            self.mode_panel.set_category(cat, typed_mode)
         if typed_mode is not None:
             self.content_stack.setCurrentWidget(self.mode_panel)
         elif view == TMR_CURRENT_VIEW:
             if not self.tmr_workspace_mode_chosen:
-                self.tmr_workspace_mode.setCurrentIndex(self.tmr_workspace_mode.findData(7 if detected == 7 else 6))
+                magnetic_mode = self.detected_submodes.get("磁场")
+                self.tmr_workspace_mode.setCurrentIndex(self.tmr_workspace_mode.findData(7 if magnetic_mode == 7 else 6))
+            field = cat == "磁场"
+            self.tmr_multi_view.set_default(field)
+            self.tmr_current_panel.set_field(field)
             panel = self.tmr_multi_view if self.tmr_workspace_mode.currentData() == 7 else self.tmr_current_panel
+            if panel is self.tmr_current_panel:
+                selected = self.disconnect_nodes.currentData()
+                if selected in self.tmr_multi_view.links:
+                    self.tmr_multi_view.set_field(selected, field)
             self.content_stack.setCurrentWidget(panel)
         elif cat == "磁场":
             self.content_stack.setCurrentWidget(self.magnetic_panel)
         else:
             self.content_stack.setCurrentIndex(1)
+        self.update_data_note()
         self.sync_tmr_clock()
         if self.delivery_ready:
             self.update_tmr_wireless()
         self.update_multi_relay_controls()
         self.update_disconnect_controls()
+        self.refresh_time_labels()
+
+    def update_data_note(self):
+        if not self.delivery_ready:
+            return
+        cat = self.current_category()
+        if self.in_tmr_workspace():
+            # The TMR panel owns its own live/record/trigger format hints.
+            text = ""
+        elif self.content_stack.currentWidget() is self.mode_panel:
+            text = DATA_NOTES.get(self.mode_panel.mode_box.currentData(), "")
+        elif cat == "直流" and self.multi_plot_tabs.currentIndex() == 1:
+            text = "横轴为 DAC 码，纵轴为锁相有效值，16 位值直接使用，32 位值除以 100。"
+        elif self.manual_submodes.get(cat) or self.detected_submodes.get(cat):
+            text = LEGACY_NOTES[cat]
+        else:
+            text = ""
+        if text != self.data_note.text():
+            self.data_note.setText(text)
+            self.data_note.setVisible(bool(text))
 
     def open_tmr_wave(self, path):
         self.tmr_current_panel.load_record(path)
         self.tmr_workspace_mode_chosen = True
         self.tmr_workspace_mode.setCurrentIndex(0)
-        self.mag_mode.setChecked(True)
-        self.manual_submodes["磁场"] = TMR_CURRENT_VIEW
+        self.current_mode.setChecked(True)
         self.update_page()
         self.submode_box.setCurrentIndex(self.submode_box.findData(TMR_CURRENT_VIEW))
         if not self.serial_live:
-            self.source_label.setText("TMR 存档波形回放")
+            self.source_label.setText("电流存档波形回放")
 
     def change_submode(self, _index):
         cat = self.current_category()
@@ -589,7 +734,8 @@ class DeliveryWindow(MainWindow):
         self.update_page()
 
     def receive_category(self, category):
-        if (not self.user_selected_category and self.current_category() not in self.manual_submodes
+        if (not self.current_mode.isChecked() and not self.user_selected_category
+                and self.current_category() not in self.manual_submodes
                 and self.current_category() != category):
             {"直流": self.dc_mode, "交流": self.ac_mode, "磁场": self.mag_mode}[category].setChecked(True)
         self.update_page()
@@ -662,6 +808,11 @@ class DeliveryWindow(MainWindow):
 
     def sync_tmr_clock(self):
         is_tmr = self.in_tmr_workspace()
+        if self.tmr_current_panel.original:
+            self.time_button.hide()
+            self.pc_time_status.hide()
+            self.tmr_time_status.hide()
+            return
         self.time_button.setVisible(not is_tmr)
         self.pc_time_status.setVisible(not is_tmr)
         self.tmr_time_status.setVisible(is_tmr)
@@ -723,8 +874,8 @@ class DeliveryWindow(MainWindow):
         self.request_write.emit(multi_encode(0x1a, node, 0, 0x4d52, seq,
                                              struct.pack("<IH", first & 0xffffffff, count)))
 
-    def write_tmr_wireless(self, node, ident, payload):
-        self.request_write.emit(multi_encode(TMR_WIRELESS_COMMAND, node, scan_id=ident, payload=payload))
+    def write_tmr_wireless(self, node, ident, payload, seq=1):
+        self.request_write.emit(multi_encode(TMR_WIRELESS_COMMAND, node, scan_id=ident, seq=0x544D if payload == b"\x01" else seq, payload=payload))
 
     def tmr_mode_note(self, node, message):
         self.statusBar().showMessage(message, 8000)
@@ -738,7 +889,7 @@ class DeliveryWindow(MainWindow):
         if node is None:
             node = self.disconnect_nodes.currentData()
         peer = self.multi_nodes.get(node)
-        if (self.current_category() != "磁场" or not self.serial_live or self.log_source or
+        if (self.current_category() not in ("磁场", "电流") or not self.serial_live or self.log_source or
                 peer is None or not peer.online):
             self.tmr_mode_note(node, "请先选择已在线的磁场采集板。")
             return False
@@ -787,11 +938,81 @@ class DeliveryWindow(MainWindow):
         self.update_disconnect_controls()
         return True
 
+    def add_tmr_batch_record(self, view, record):
+        self.tmr_batch_records.append(record)
+        try:
+            self.apply_tmr_evictions(self.capture_history.add(view, record))
+        except (OSError, TypeError, ValueError) as exc:
+            self.statusBar().showMessage(f"采集历史写入失败，请批量导出当前记录。{exc}", 15000)
+        self.update_tmr_record_buttons()
+
+    def tmr_history_settings(self):
+        from capture_history import history_settings
+        removed = history_settings(self, self.capture_history)
+        if removed is not None:
+            self.apply_tmr_evictions(removed)
+            self.update_tmr_record_buttons()
+
+    def apply_tmr_evictions(self, removed):
+        if self.capture_history.cleanup_error:
+            self.statusBar().showMessage("历史轮换未完成 · " + self.capture_history.cleanup_error, 15000)
+        if not removed:
+            return
+        gone = {id(r) for _,r in removed}
+        self.tmr_batch_records[:] = [r for r in self.tmr_batch_records if id(r) not in gone]
+        single, multi = self.tmr_current_panel, self.tmr_multi_view
+        for records, table in ((single.record_windows, single.records), (multi.history, multi.table)):
+            blocked = table.blockSignals(True)
+            try:
+                for i in range(len(records)-1,-1,-1):
+                    if id(records[i]) in gone:
+                        records.pop(i)
+                        table.removeRow(i)
+            finally:
+                table.blockSignals(blocked)
+        if id(single.record) in gone:
+            single.show_live()
+        single.show_record_details()
+        single.update_export_button()
+        multi.export.setEnabled(bool(multi.history))
+        multi.show_spectrum()
+
+    def update_tmr_record_buttons(self):
+        has_history = bool(self.tmr_batch_records or self.capture_history.skipped)
+        for panel in (self.tmr_current_panel, self.tmr_multi_view):
+            panel.batch_export.records_added()
+            panel.clear_capture.setEnabled(has_history)
+
+    def clear_tmr_records(self):
+        answer = QtWidgets.QMessageBox.question(
+            self, "清空采集记录",
+            "确定清空磁场和电流的一对一及一对多采集历史？\n"
+            "清空时会停止周期记录。已导出的 ZIP 和 CSV 文件仍可使用。",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        try:
+            files_left = self.capture_history.clear()
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self, "清空失败", f"无法更新采集历史：{exc}")
+            return
+        count = len(self.tmr_batch_records)
+        self.tmr_batch_records.clear()
+        self.tmr_current_panel.clear_records()
+        self.tmr_multi_view.clear_records()
+        self.update_tmr_record_buttons()
+        message = f"已清空 {count} 组传感器采集记录"
+        if files_left:
+            message += f"，有 {files_left} 个历史文件暂无法删除"
+        self.statusBar().showMessage(message, 10000)
+
     def update_tmr_wireless(self):
-        if self.serial_live and self.in_tmr_workspace():
+        if self.serial_live and self.in_tmr_workspace() and not self.tmr_current_panel.original:
             if not self.tmr_wireless_timer.isActive():
                 self.tmr_wireless_timer.start()
         else:
+            if self.current_category() not in ("电流", "磁场") or not self.serial_live:
+                self.tmr_switch_deadline = 0.0
             self.tmr_wireless_timer.stop()
             self.bind_tmr_wireless(None)
             self.tmr_multi_view.stop(release=self.serial_live)
@@ -802,15 +1023,18 @@ class DeliveryWindow(MainWindow):
     def request_tmr_workspace(self, _index):
         self.tmr_workspace_mode_chosen = True
         raw, mode7 = self.online_tmr_nodes()
-        if self.tmr_workspace_mode.currentData() == 7 and self.serial_live and (raw or not mode7):
+        if self.tmr_workspace_mode.currentData() == 6:
+            self.tmr_switch_deadline = 0.
+            if mode7:
+                self.statusBar().showMessage("单节点查看 07，连续波形由所选采集板直接推送。", 8000)
+        elif self.serial_live and (raw or not mode7):
             self.start_tmr_multinode()
         self.update_page()
 
     def start_tmr_multinode(self):
         self.tmr_switch_deadline = time.monotonic() + 55.0
-        self.tmr_switch_sent.clear()
-        self.tmr_switch_released = False
-        self.tmr_single_peer_since = None
+        self.tmr_switch_attempts = {}
+        self.tmr_multi_view.status.setText("正在识别采集板，准备进入 07 模式")
 
     def request_tmr_node(self, _index):
         if not self.serial_live or not self.in_tmr_workspace() or self.tmr_switch_deadline:
@@ -833,26 +1057,23 @@ class DeliveryWindow(MainWindow):
             return
         if now >= self.tmr_switch_deadline:
             self.tmr_switch_deadline = 0.0
-            if not mode7:
-                self.tmr_mode_note(None, "等待采集板接入一对多超时，请检查节点连接。")
+            if len(mode7) < 2:
+                self.tmr_mode_note(None, f"已接入 {len(mode7)} 块板。若其他板仍为 06，可直连发送 SET BLE 07。")
             return
-        if raw is not None and raw not in self.tmr_switch_sent and self.send_tmr_mode(7, raw):
-            self.tmr_switch_sent.add(raw)
+        if raw is not None and raw not in self.tmr_mode_pending:
+            attempts, retry_at = self.tmr_switch_attempts.get(raw, (0, 0))
+            if attempts < 3 and now >= retry_at and self.send_tmr_mode(7, raw):
+                self.tmr_switch_attempts[raw] = (attempts+1, now+5.)
         if len(mode7) >= 2:
             self.tmr_switch_deadline = 0.0
             self.tmr_multi_view.status.setText("双节点波形更新中" if len(self.tmr_multi_view.latest) == 2
                                                else "两块采集板在线 · 等待两组完整波形")
             self.update_disconnect_controls()
-        elif (mode7 and len(self.tmr_switch_sent) == 1 and not self.tmr_switch_released
-              and not self.tmr_mode_pending):
-            if self.tmr_single_peer_since is None:
-                self.tmr_single_peer_since = now
-            if now - self.tmr_single_peer_since < 1.2:
-                return
-            # A legacy 06 peer needs a vacant receiver before it can be migrated.
-            self.tmr_switch_released = self.release_node(mode7[0])
-            if self.tmr_switch_released:
-                self.tmr_multi_view.status.setText("正在接入第二块板，第一块稍后自动重连")
+        elif mode7:
+            # A release command makes the receiver ignore this address for 30 s.
+            # Leave 07 nodes online. New firmware yields while entering 07.
+            if self.tmr_multi_view.status.full_text.startswith(("正在识别", "已向", "0x", "正在接入")):
+                self.tmr_multi_view.status.setText("在线 1 块 · 等待其他 07 节点")
 
     def bind_tmr_wireless(self, node, release=True):
         panel = self.tmr_current_panel
@@ -870,11 +1091,14 @@ class DeliveryWindow(MainWindow):
         peer = self.multi_nodes.get(selected)
         online = bool(panel.live_connected and peer and peer.online)
         link = self.tmr_multi_view.links.get(selected) if online else None
+        if link and link.field != panel.field:
+            self.tmr_multi_view.set_field(selected, panel.field)
         panel.select_preview_node(selected, online, link)
 
     def poll_tmr_wireless(self):
         panel = self.tmr_current_panel
-        if self.log_source or not self.serial_live or not self.in_tmr_workspace():
+        if (self.log_source or not self.serial_live or not self.in_tmr_workspace()
+                or panel.serial_commands.connected or panel.serial_commands.opening):
             return
         now = time.monotonic()
         raw, mode7 = self.online_tmr_nodes()
@@ -882,12 +1106,54 @@ class DeliveryWindow(MainWindow):
         self.advance_tmr_workspace(now, raw, mode7)
         self.tmr_multi_view.update_nodes(mode7, preferred=selected)
         self.select_tmr_preview_node()
-        self.tmr_multi_view.tick(now, self.tmr_mode_pending)
+        single = self.content_stack.currentWidget() is panel
+        view = self.tmr_multi_view
+        view.single_record_node = None
+        if single and panel.record is None:
+            panel.wireless.change_strategy(panel.acquisition.mode.currentData())
+        elif not single:
+            for link in view.links.values():
+                link.change_strategy(view.acquisition.mode.currentData())
+        if single and panel.wireless.preview_only and panel.record is None:
+            if panel.periodic.isChecked() and now >= panel.next_periodic_capture:
+                panel.single_raw_pending = True
+            if panel.single_raw_pending:
+                view.single_record_node = selected
+        switching = set(self.tmr_mode_pending)
+        if single:
+            switching.update(n for n, link in view.links.items() if n != selected and not link.pending)
+        previous = panel.wireless.pending
+        view.tick(now, switching)
+        if view.single_record_node and panel.wireless.pending is None and (
+                panel.wireless.raw_supported is False or panel.wireless.supported is False or
+                (previous and previous.payload[0] == TMR_WIRELESS_RAW_CAPTURE)):
+            panel.single_raw_pending = False
+            panel.next_periodic_capture = now + 1
+            panel.serial_commands.note(panel.wireless.message)
         showing_legacy = (self.content_stack.currentWidget() is panel and panel.record is None
                           and raw == selected and raw is not None)
         self.bind_tmr_wireless(raw if showing_legacy else None)
         if showing_legacy and raw not in self.tmr_mode_pending:
-            panel.legacy_wireless.tick(now)
+            link = panel.legacy_wireless
+            link.change_strategy(panel.acquisition.mode.currentData())
+            pending = link.pending
+            if link.streaming:
+                link.want_raw = panel.single_raw_pending or (
+                    panel.periodic.isChecked() and now >= panel.next_periodic_capture)
+            link.tick(now)
+            if pending and pending.manual_status and link.pending is None:
+                panel.serial_commands.note(link.message)
+            if pending and pending.payload[0] == TMR_WIRELESS_RAW_CAPTURE and link.pending is None:
+                panel.finish_raw_capture(pending, completed=False)
+            if panel.continuous_preview and not link.grouped:
+                panel.poll_periodic_capture(now)
+
+    def refresh_tmr_after_direct(self):
+        panel = self.tmr_current_panel
+        for link in (panel.legacy_wireless, *self.tmr_multi_view.links.values()):
+            link.reset()
+        self.tmr_multi_view.latest.clear()
+        panel.wireless_changed(False)
 
     def restore_preview_frame(self, frame, block):
         request = self.preview_requests.get(frame.scan_id)
@@ -900,8 +1166,14 @@ class DeliveryWindow(MainWindow):
             self.total_samples += len(block.samples)
 
     def handle_profile_frame(self, frame):
+        if getattr(self, "_tmr_only_batch", False):
+            # Control, clock and link messages must update controls immediately.
+            self._tmr_only_batch = (frame.kind == TMR_WIRELESS_WAVE and
+                                    len(frame.payload) == 200 and frame.payload[27] == 0xd4)
         try:
-            if frame.kind in (TMR_WIRELESS_REPLY, TMR_WIRELESS_WAVE) or (
+            if self.air_status.observe(frame):
+                return True
+            if frame.kind in (TMR_WIRELESS_REPLY, TMR_WIRELESS_WAVE, TMR_WIRELESS_RAW_WAVE) or (
                     frame.kind == MULTI_EVT_NACK and frame.payload[:1] == bytes([TMR_WIRELESS_COMMAND])):
                 if self.accept_tmr_mode_reply(frame):
                     return True
@@ -911,14 +1183,48 @@ class DeliveryWindow(MainWindow):
                 previous = link.supported
                 pending = link.pending
                 now = time.monotonic()
+                if frame.kind == TMR_WIRELESS_WAVE and link.streaming:
+                    sample = link.accept_stream(frame, now)
+                    if sample is not None:
+                        node = self.ensure_multi_node(frame.node_id)
+                        node.sample_time, node.online, node.link_state = sample.stamp, True, 1
+                        node.last_seen = time.time()
+                        node.frames += 1
+                        self.total_samples += len(sample.codes)
+                        if self.content_stack.currentWidget() is panel and panel.wireless is link:
+                            panel.on_wireless_snapshot()
+                        # The 20 ms workspace timer paints the latest history once
+                        # after a burst. Never paint in the middle of parsing it.
+                    return True
                 stamp = (self.tmr_multi_view.accept(frame, now) if shared else link.accept(frame, now))
                 if self.content_stack.currentWidget() is panel and panel.wireless is link:
-                    if pending and pending.payload[0] == TMR_WIRELESS_POT and link.pending is None:
-                        panel.finish_wireless_pot()
+                    if pending and link.pending is None:
+                        if pending.payload[0] == TMR_WIRELESS_RAW_CAPTURE and link.grouped:
+                            if stamp is not None and not shared and not link.streaming:
+                                link.history.append(link.latest, link.node, panel.field)
+                            periodic = panel.periodic.isChecked() and now >= panel.next_periodic_capture
+                            if pending.trigger_step or panel.single_raw_pending or periodic:
+                                pending.manual_record = panel.single_raw_pending and not panel.periodic.isChecked()
+                                panel.single_raw_pending = False
+                                panel.next_periodic_capture = now + 1
+                                panel.finish_raw_capture(pending, completed=stamp is not None)
+                        elif shared and pending.payload[0] == TMR_WIRELESS_RAW_CAPTURE and panel.single_raw_pending:
+                            pending.manual_record = not panel.periodic.isChecked()
+                            panel.single_raw_pending = False
+                            panel.next_periodic_capture = now + 1
+                            panel.finish_raw_capture(pending, completed=stamp is not None)
+                        elif panel.continuous_preview and pending.payload[0] == TMR_WIRELESS_RAW_CAPTURE:
+                            panel.finish_raw_capture(pending, completed=stamp is not None)
+                        elif pending.payload[0] == TMR_WIRELESS_POT:
+                            panel.finish_wireless_control(link.pot_message)
+                        elif pending.manual_gain:
+                            panel.finish_wireless_control(link.message)
+                        elif pending.manual_status:
+                            panel.serial_commands.note(link.message)
                     if not previous and link.supported:
                         panel.wireless_changed(True)
                     if stamp is not None:
-                        panel.refresh()
+                        panel.on_wireless_snapshot()
                 if stamp is not None:
                     node = self.ensure_multi_node(frame.node_id)
                     node.sample_time, node.online, node.link_state = stamp, True, 1
@@ -931,6 +1237,11 @@ class DeliveryWindow(MainWindow):
                     raise ValueError("TMR 档位回报节点错误")
                 self.tmr_current_panel.accept_range(frame.node_id, frame.payload)
                 return True
+            if frame.kind == 0xa0 and frame.payload.startswith(b"MAG packed=1"):
+                m = re.fullmatch(rb"MAG packed=1 dma_full=(\d+) dma_boundary=(\d+) ble_busy=(\d+) q=(\d+)", frame.payload)
+                if m and self.magnetic_panel.node_id in (None, frame.node_id):
+                    full, boundary, busy, queue = map(int, m.groups())
+                    self.tmr_current_panel.diagnostics = (f"DMA 满 {full} · 边界 {boundary} · BLE 忙 {busy} · 排队 {queue}")
             if frame.kind == 0xa0 and frame.payload.startswith(b"MAG relay input_missing=") and self.serial_live:
                 self.preview_replay_node = frame.node_id
                 losses = re.fullmatch(rb"MAG relay input_missing=(\d+) usb_queue_drop=(\d+) air_queue_drop=(\d+)",
@@ -1097,7 +1408,10 @@ class DeliveryWindow(MainWindow):
                 self.tmr_known_nodes.add(frame.node_id)
                 panel = self.magnetic_panel
                 expected = None if panel.session_pending or block.burst else panel.expected
-                if not panel.append(frame.node_id,block):return True
+                tmr = self.tmr_current_panel
+                history_seconds = 10 if self.content_stack.currentWidget() is tmr else None
+                tmr.last_preview_at = time.monotonic()
+                if not panel.append(frame.node_id, block, history_seconds=history_seconds):return True
                 if expected is not None and panel.unwrapped > expected:
                     self.request_preview_range(frame.node_id, expected, panel.unwrapped - expected)
                 node=self.ensure_multi_node(frame.node_id)
@@ -1119,11 +1433,21 @@ class DeliveryWindow(MainWindow):
             return True
 
     def export_magnetic_csv(self):
+        if self.in_tmr_workspace() and self.tmr_current_panel.wireless.grouped:
+            if self.tmr_current_panel.export_record() is None:
+                self.show_error("等待完整原始组")
+            else:
+                self.tmr_current_panel.choose_export()
+            return
         if not self.magnetic_panel.blocks:
-            self.show_error("当前没有磁场数据");return
-        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"导出磁场 UTC",f"magnetic_utc_{datetime.now():%Y%m%d_%H%M%S}.csv","CSV 文件 (*.csv)")
+            self.show_error("当前没有连续预览数据");return
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,"导出连续预览",f"preview_{datetime.now():%Y%m%d_%H%M%S}.csv","CSV 文件 (*.csv)")
         if path:
-            try:self.magnetic_panel.write_csv(path)
+            try:
+                if self.in_tmr_workspace():
+                    self.tmr_current_panel.write_preview_csv(path)
+                else:
+                    self.magnetic_panel.write_csv(path)
             except OSError as exc:self.show_error(str(exc))
 
     @QtCore.pyqtSlot()
@@ -1161,9 +1485,11 @@ class DeliveryWindow(MainWindow):
         self.single_mode.setEnabled(False)
         self.multi_mode.setEnabled(False)
 
-    def on_sensor_mode_changed(self, _checked=False):
+    def on_sensor_mode_changed(self, _checked=None):
         if not self.delivery_ready:
-            return super().on_sensor_mode_changed(_checked)
+            return super().on_sensor_mode_changed(bool(_checked))
+        if _checked is False:
+            return  # The newly checked button refreshes the page once.
         self.update_page()
         # ADC / lock-in are two views of the same records, so retain loaded history.
         is_dc = self.dc_mode.isChecked()
@@ -1174,7 +1500,8 @@ class DeliveryWindow(MainWindow):
         self.multi_plot.setLabel("left", "Lock-in" if is_dc else "ADC")
         self.update_multi_node_table()
         self.multi_plot_dirty = True
-        self.refresh_multi_plot()
+        if self.content_stack.currentIndex() == 1:
+            self.refresh_multi_plot()
         self.disable_command_controls()
 
     def discharge_target(self):
@@ -1242,6 +1569,11 @@ class DeliveryWindow(MainWindow):
             node.reports_relay_channels = False
         super().on_multi_relay_reply(node, frame)
         self.dac_scan.batch_reply(frame)
+
+    def update_multi_node_table(self):
+        if getattr(self, "_tmr_only_batch", False) and time.monotonic() < getattr(self, "_tmr_controls_due", 0.):
+            return
+        super().update_multi_node_table()
 
     def update_multi_relay_controls(self, *_):
         if not self.delivery_ready:
@@ -1331,11 +1663,17 @@ class DeliveryWindow(MainWindow):
             self.tmr_switch_deadline = 0.0
         if self.delivery_ready:
             self.tmr_multi_view.stop()
+            self.receiver_type.setEnabled(not connected)
+            self.parser.clear()
+            self.tmr_current_panel.diagnostics = ""
+            self.tmr_current_panel.last_preview_at = 0.
+            self.tmr_current_panel.single_raw_pending = False
         self.preview_requests.clear()
         self.preview_replay_node = None
         self.serial_live = connected
         self.tmr_wireless_node = None
         if self.delivery_ready:
+            self.air_status.begin("live" if connected else "disconnected")
             self.auto_pc_time = False
             self.time_button.setChecked(False)
             self.time_button.setText("授时")
@@ -1379,8 +1717,10 @@ class DeliveryWindow(MainWindow):
                 self.content_stack.currentWidget() is self.tmr_multi_view):
             self.request_tmr_workspace(self.tmr_workspace_mode.currentIndex())
         self.disable_command_controls()
-        self.ac_mode.setEnabled(True)
-        self.dc_mode.setEnabled(True)
+        self.ac_mode.setEnabled(not self.tmr_current_panel.original)
+        self.dc_mode.setEnabled(not self.tmr_current_panel.original)
+        if self.tmr_current_panel.original:
+            self.tmr_current_panel.gain.setEnabled(False)
         self.serial_opened_at = time.monotonic() if connected else None
         self.frames_at_open = self.multi_parser.valid_frames
         self.import_button.setEnabled(not connected)
@@ -1391,17 +1731,43 @@ class DeliveryWindow(MainWindow):
         self.update_disconnect_controls()
 
     def check_input_health(self):
+        self.air_status.refresh()
         self.sync_tmr_clock()
         if self.time_button.isChecked() and time.monotonic() - self.pc_time_feedback_at >= 4:
             self.pc_time_status.setText("未收到授时确认")
         self.refresh_time_labels()
         self.update_disconnect_controls()
+        if self.tmr_current_panel.original:
+            return
         if (self.serial_opened_at is not None and time.monotonic() - self.serial_opened_at > 4
                 and self.multi_parser.valid_frames == self.frames_at_open):
             self.source_label.setText("串口已打开 · 等待 2 Mbaud V2 数据")
 
     def on_multi_bytes(self, chunk):
-        super().on_multi_bytes(chunk)
+        if self.delivery_ready and self.tmr_current_panel.original and not self.log_source:
+            p = self.magnetic_panel
+            for frame in self.parser.feed(chunk):
+                first = p.expected or 0
+                samples = np.frombuffer(frame, dtype=">u2", count=120, offset=3).astype(np.uint16)
+                stamp = SampleTime(0, first//8, first//120, 0, 0, 0)
+                p.append(0, WaveBlock(stamp, 8000, first & 0xffffffff, samples), history_seconds=10)
+                self.total_samples += 120
+            self.tmr_current_panel.diagnostics = f"串口重同步丢弃 {self.parser.discarded_bytes} 字节"
+            self.source_label.setText(f"原版 · {self.receiver_type.currentData()} baud · {self.parser.valid_frames} 帧")
+            return
+        # The common V2 parser also rebuilds a hidden legacy node table.
+        # Coalesce that work for live waveform-only batches, never the samples.
+        self._tmr_only_batch = bool(self.delivery_ready and self.serial_live and
+                                    not self.log_source and self.in_tmr_workspace())
+        try:
+            super().on_multi_bytes(chunk)
+            if self._tmr_only_batch:
+                now = time.monotonic()
+                if now < getattr(self, "_tmr_controls_due", 0.):
+                    return
+                self._tmr_controls_due = now + .20
+        finally:
+            self._tmr_only_batch = False
         if self.delivery_ready:
             self.refresh_time_labels()
             self.update_multi_relay_controls()
@@ -1431,34 +1797,52 @@ class DeliveryWindow(MainWindow):
             self.tmr_time_status.setText(f"接收器拒绝对时（{self.pc_time_error}），将自动重试")
         else:
             self.tmr_time_status.setText("自动对时 · 等待接收器确认")
-        tmr_node_id = self.disconnect_nodes.currentData() if self.in_tmr_workspace() else None
-        node_id = tmr_node_id or self.multi_selected_node_id
-        node = self.multi_nodes.get(node_id)
-        stamp = node.sample_time if node else None
-        if node is None or (not node.rows and node.sample_time is None and self.profile_type!=MAGNETIC):
-            text = "节点 UTC —"
-        elif stamp is None:
-            text = f"0x{node.node_id:04X} · 旧格式，无采样时间字段"
-        else:
-            utc = utc_text(stamp.utc_ms) if stamp.valid else "未授时"
-            text = f"0x{node.node_id:04X} · {utc}"
-            self.sample_time_label.setToolTip(
-                f"{stamp.state_text} · {stamp.mono_ms} ms · 块 {stamp.block_seq} · "
-                f"授时编号 {stamp.sync_id} · 误差预算 {stamp.uncertainty_ms} ms")
-        self.sample_time_label.setText(text)
-        tmr_node = self.multi_nodes.get(self.tmr_current_panel.preview_node or self.magnetic_panel.node_id)
+        in_current = self.in_tmr_workspace()
+        tmr_node_id = self.disconnect_nodes.currentData() if in_current else None
+        if tmr_node_id is None and self.content_stack.currentWidget() is not self.tmr_multi_view:
+            tmr_node_id = self.tmr_current_panel.preview_node or self.magnetic_panel.node_id
+        tmr_node = self.multi_nodes.get(tmr_node_id)
         tmr_stamp = tmr_node.sample_time if tmr_node else None
+        displayed_stamp = None
         if self.log_source:
-            clock_text = f"回放 · {utc_text(tmr_stamp.utc_ms)}" if tmr_stamp and tmr_stamp.valid else "回放无 UTC"
+            if tmr_stamp and tmr_stamp.valid:
+                displayed_stamp = tmr_stamp
+                clock_text = f"回放 · {local_sample_time(tmr_stamp)}"
+            else:
+                clock_text = "回放无采样时间"
         elif not self.serial_live:
             clock_text = "等待连接接收器"
         elif tmr_stamp and tmr_stamp.valid and tmr_node.online and time.time() - tmr_node.last_seen < 5:
+            displayed_stamp = tmr_stamp
             clock_text = local_sample_time(tmr_stamp)
         elif clock and clock.valid:
             clock_text = "等待采集板回传对时后的数据"
         else:
             clock_text = self.tmr_time_status.text()
-        self.tmr_current_panel.set_clock(clock_text)
+        self.tmr_current_panel.set_clock("原版无时间戳" if self.tmr_current_panel.original else clock_text)
+
+        tooltip = ""
+        if in_current:
+            node_name = f"0x{tmr_node_id:04X}" if tmr_node_id is not None else "采集时钟"
+            text = f"{node_name} · {clock_text}"
+            stamp = displayed_stamp
+            if stamp is not None:
+                tooltip = f"UTC {utc_text(stamp.utc_ms)} · "
+        else:
+            node = self.multi_nodes.get(self.multi_selected_node_id)
+            stamp = node.sample_time if node else None
+            if node is None or (not node.rows and stamp is None and self.profile_type != MAGNETIC):
+                text = "节点 UTC —"
+            elif stamp is None:
+                text = f"0x{node.node_id:04X} · 旧格式，无采样时间字段"
+            else:
+                utc = utc_text(stamp.utc_ms) if stamp.valid else "未授时"
+                text = f"0x{node.node_id:04X} · {utc}"
+        if stamp is not None:
+            tooltip += (f"{stamp.state_text} · {stamp.mono_ms} ms · 块 {stamp.block_seq} · "
+                        f"授时编号 {stamp.sync_id} · 误差预算 {stamp.uncertainty_ms} ms")
+        self.sample_time_label.setToolTip(tooltip)
+        self.sample_time_label.setText(text)
 
     def clear_multi_data(self, reset_nodes=False):
         self.preview_requests.clear()
@@ -1498,8 +1882,11 @@ class DeliveryWindow(MainWindow):
         if not entries:
             self.source_label.setText("日志中未找到带 raw_hex 的有效 V2 帧；请导入 11_utc_debug 阶段的完整日志。")
             return None
+        if self.receiver_type.currentIndex():
+            self.receiver_type.setCurrentIndex(0)
         self.clear_multi_data(reset_nodes=True)
         self.log_source = source
+        self.air_status.begin("replay")
         self.multi_mode.setChecked(True)
         self.multi_hold_data.setChecked(True)
         self.mode_panel.hold.setChecked(True)
@@ -1526,6 +1913,9 @@ class DeliveryWindow(MainWindow):
         self.multi_pause_button.setChecked(False)
         self.multi_plot_dirty = True
         self.refresh_multi_plot()
+        if self.magnetic_panel.blocks:
+            self.magnetic_panel.refresh()
+            self.tmr_current_panel.refresh(force=True)
         self.refresh_time_labels()
         summary = {"frames": len(entries), "samples": self.total_samples,
                    "nodes": len(self.multi_nodes), "rejected_log_frames": rejected}
@@ -1597,7 +1987,9 @@ def main():
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setFont(QtGui.QFont("Microsoft YaHei UI", 9))
-    app.delivery_window = DeliveryWindow()
+    app_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+    history = CaptureHistory(None if args.smoke_test else app_dir / "采集历史")
+    app.delivery_window = DeliveryWindow(history)
     app.delivery_window.show()
     if args.log:
         app.delivery_window.import_log_text(read_log(args.log), Path(args.log).name)

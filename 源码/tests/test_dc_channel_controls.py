@@ -271,6 +271,8 @@ class DeliveryChannelControl(unittest.TestCase):
                               (85,2201 + 2000*max_gap)]:
                 self.measurement(mode, node, first=idx, mono=when)
             (self.w.mag_mode if mode == 7 else self.w.dc_mode).click()
+            if mode == 7:
+                self.w.compatibility_view(7)
             self.select(node, mode, 0)
             panel.duration.setValue(300)
             panel.refresh()
